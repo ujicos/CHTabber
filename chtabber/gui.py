@@ -50,10 +50,12 @@ class App:
         self.title = tk.StringVar()
         self.artist = tk.StringVar()
         self.author = tk.StringVar(value=saved.get('author', ''))
+        self.tab_author = tk.StringVar()
         self.overwrite = tk.BooleanVar(value=False)
         self.chart_profile = tk.StringVar(value='Automatic')
         self.chart_vocals = tk.BooleanVar(value=False)
         self.trim_silence = tk.BooleanVar(value=True)
+        self.dense_beat_lines = tk.BooleanVar(value=True)
         self.generate_difficulties = tk.BooleanVar(value=True)
         self.difficulty_rating = tk.StringVar(value="Automatic")
         self.silent = tk.BooleanVar(value=False)
@@ -126,6 +128,9 @@ class App:
         ttk.Label(arrangement_page, text='Only trailing silence below -55 dB for at least 5 seconds is eligible.\n'
                   'Keeps a tail buffer and never cuts charted notes or lyric endings.',
                   wraplength=690).grid(row=5, column=0, columnspan=3, sticky='w', pady=6)
+        grid = ttk.Checkbutton(arrangement_page, text='Denser beat lines (keep note timing)', variable=self.dense_beat_lines)
+        grid.grid(row=6,column=0,columnspan=3,sticky='w',pady=8)
+        self.controls.append((grid,'normal'))
         for page in (song_page, audio_page, metadata_page, guitar_page, lyrics_page, difficulty_page):
             page.columnconfigure(1, weight=1)
         reduction = ttk.Checkbutton(difficulty_page, text="Generate Easy, Medium, and Hard from Expert", variable=self.generate_difficulties)
@@ -266,6 +271,7 @@ class App:
         self.art_preview = ttk.Label(metadata_page, text="The cover will be embedded as album.jpg.")
         self.art_preview.grid(row=7, column=0, columnspan=3, pady=10)
         self.field(metadata_page, 8, "Chart author", self.author)
+        self.field(metadata_page, 10, 'Tab revision author', self.tab_author)
         ttk.Label(metadata_page, text=f"Author credits automatically append (CHTabber v{__version__}).",
                   wraplength=690).grid(row=9, column=0, columnspan=3, sticky="w", pady=8)
         ttk.Label(frame, text="Exports guitar difficulties, a .sng package, and an editable song folder.\n"
@@ -375,6 +381,7 @@ class App:
 
     def set_song(self, song):
         self.song = song
+        self.tab_author.set(song.source_info.get('tab_author', ''))
         self.vocal_choices['values'] = [f'{t.id}. {t.name or "Vocal melody"}' for t in song.vocal_tracks if t.notes]
         self.vocal_choices.set('')
         if self.vocal_choices['values']:
@@ -576,6 +583,7 @@ class App:
             kwargs = dict(track_id=self.playable[self.tracks.current()].id,
                           audio=None if self.silent.get() else self.audio.get().strip(),
                           silent=self.silent.get(), title=self.title.get(), artist=self.artist.get(), author=self.author.get(),
+                          tab_author=self.tab_author.get().strip() or None,
                           max_chord=int(self.chord.get()), sustain_beats=float(self.sustain.get()), song=self.song,
                           rhythm_track_id=rhythm_id, info=self.info, youtube_url=self.youtube.get().strip(),
                           use_sync=self.use_sync.get(), progress=self.progress.put)
@@ -593,6 +601,7 @@ class App:
                           vocal_track_id=([t.id for t in self.song.vocal_tracks if t.notes][self.vocal_choices.current()]
                                           if self.chart_vocals.get() and self.vocal_choices.current() >= 0 else None),
                           trim_silence=self.trim_silence.get(),
+                          dense_beat_lines=self.dense_beat_lines.get(),
                           generate_difficulties=self.generate_difficulties.get(),
                           difficulty_rating=None if self.difficulty_rating.get() == "Automatic" else int(self.difficulty_rating.get()),
                           lyrics_enabled=self.lyrics_enabled.get(), auto_lyrics=self.auto_lyrics.get(),

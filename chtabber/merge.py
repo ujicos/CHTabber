@@ -91,7 +91,7 @@ def _focus_parts(lead, rhythm, phrase_starts):
     technical += [(run[0].tick, run[-1].tick + run[-1].duration) for run in _monophonic_runs(lead)
                   if len(run) >= 16 and sum(n.pitch for n in run) / len(run) >= 67 and len({n.pitch for n in run}) >= 6]
     segments = []
-    for start, finish in zip(boundaries, boundaries[1:]):
+    for segment_index, (start, finish) in enumerate(zip(boundaries, boundaries[1:])):
         primary, backing = _slice(lead, start, finish), _slice(rhythm, start, finish)
         chosen = "lead"
         if not primary.notes:
@@ -108,7 +108,18 @@ def _focus_parts(lead, rhythm, phrase_starts):
             melodic_lead = (lead_poly < 0.15 and len(primary.notes) >= 8 and len(lead_pitches) >= 3
                             and max(lead_pitches) - min(lead_pitches) >= 3
                             and mean_lead >= 67 and mean_lead - mean_backing >= 12)
-            protected = protected or melodic_lead
+            # A lower-register bridge inside an ongoing lead passage stays lead.
+            # Require high melodic neighbors on BOTH sides; a background ostinato
+            # followed by a lead rest can still yield to a real rhythm riff.
+            bridge = False
+            if segment_index > 0 and segment_index+2 < len(boundaries):
+                neighbors = [_slice(lead,boundaries[segment_index-1],start),
+                             _slice(lead,finish,boundaries[segment_index+2])]
+                bridge = (lead_poly < .15 and len(primary.notes) >= 8 and len(lead_pitches) >= 3
+                          and max(lead_pitches)-min(lead_pitches) >= 3 and mean_lead-mean_backing >= 12
+                          and all(len(part.notes) >= 8 and _profile(part)[0] < .15
+                                  and sum(n.pitch for n in part.notes)/len(part.notes) >= 67 for part in neighbors))
+            protected = protected or melodic_lead or bridge
             if not protected and lead_poly < 0.15 and backing_poly > lead_poly + 0.1 and (movement <= 0.55 or repeated):
                 chosen = "rhythm"
         if segments and segments[-1][2] == chosen:

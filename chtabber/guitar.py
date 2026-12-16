@@ -211,7 +211,7 @@ def _technical_taps(song, track):
                 note.tap = True
 
 
-def _consistent_motif_hopos(track):
+def _consistent_motif_hopos(track, technical=False):
     """Repeated audible five-note motifs should not change technique by fingering."""
     groups = defaultdict(list)
     for note in track.notes:
@@ -232,7 +232,10 @@ def _consistent_motif_hopos(track):
         motifs[key].append(notes[2])
     changed = 0
     for notes in motifs.values():
-        if len(notes) >= 3 and sum(bool(note.hopo) for note in notes) / len(notes) >= .6:
+        if technical and len(notes) >= 2 and any(note.tap for note in notes):
+            for note in notes:
+                note.tap = True
+        if len(notes) >= 3 and sum(bool(note.hopo) for note in notes) >= 2:
             for note in notes:
                 if not note.hopo and not note.tap:
                     note.hopo = True
@@ -282,7 +285,7 @@ def analyze_guitar(song: Song, track: Track, *, infer_techniques=True, infer_sec
             _technical_taps(song, track)
             song.warnings.append('Technical profile uses tap notes for qualifying continuous lead figures as a gameplay choice; this does not assert two-handed tapping in the recording.')
     if infer_techniques and profile in {'guitar', 'technical'}:
-        inferred += _consistent_motif_hopos(track)
+        inferred += _consistent_motif_hopos(track, technical=profile == 'technical')
     overrides = parse_technique_ranges(technique_ranges)
     overridden = 0
     for note in track.notes:

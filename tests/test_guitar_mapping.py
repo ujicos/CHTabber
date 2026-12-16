@@ -60,6 +60,24 @@ def test_continuous_melody_reserves_orange_for_later_peak_across_two_bar_chunks(
     assert lanes[1] < lanes[0] and lanes[2] < lanes[1]
 
 
+def test_descending_line_into_lower_repeated_notes_keeps_direction_across_windows():
+    pitches = [60, 56, 51, 49, 48, 41, 41, 55]
+    track = Track(1, 'Boundary', [Note(i*240, 240, pitch) for i,pitch in enumerate(pitches)])
+    mapped = map_notes(track, phrase_starts=[0, 1200, 1920])
+    colors = [lane for _, lane, _ in mapped]
+    # Six descending pitches require a position shift somewhere, but a repeated
+    # low note must not jump colors merely because a mapping window changed.
+    assert colors[5] == colors[6]
+
+
+def test_short_descending_contour_can_cross_a_window_without_reversal():
+    from chtabber.chart import _repair_melodic_contours
+    planned = [(0, {75: 240}, (2,)), (240, {70: 240}, (3,)), (480, {68: 240}, (1,)), (720, {67: 240}, (0,))]
+    fixed = _repair_melodic_contours(planned)
+    colors = [color[0] for _, _, color in fixed]
+    assert all(left > right for left, right in zip(colors, colors[1:]))
+
+
 def test_transposed_chord_families_do_not_reset_to_same_shape_each_phrase():
     notes = []
     for start, root in [(0, 44), (7680, 41), (15360, 44), (23040, 41)]:

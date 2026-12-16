@@ -52,6 +52,26 @@ def test_repeated_intro_motif_keeps_hopos_consistent_across_fingerings():
     assert not strict.notes[2].hopo
 
 
+def test_two_repeated_hopo_examples_can_fill_a_longer_repeated_motif():
+    from chtabber.guitar import _consistent_motif_hopos
+    notes = [Note(repeat*1920+i*120, 120, pitch, hopo=repeat>=4 and i==2)
+             for repeat in range(6) for i,pitch in enumerate([58,60,56,51,49])]
+    track = Track(1, 'Motif', notes)
+    assert _consistent_motif_hopos(track) == 4
+    assert all(notes[repeat*5+2].hopo for repeat in range(6))
+
+
+def test_technical_taps_follow_identical_repeated_context_without_changing_guitar_mode():
+    from chtabber.guitar import _consistent_motif_hopos
+    notes = [Note(repeat*1920+i*120, 120, pitch, tap=repeat==1 and i==2)
+             for repeat in range(2) for i,pitch in enumerate([79,80,79,75,70])]
+    track = Track(1, 'Tapping motif', notes)
+    _consistent_motif_hopos(track)
+    assert not notes[2].tap
+    _consistent_motif_hopos(track, technical=True)
+    assert notes[2].tap and notes[7].tap
+
+
 def test_unmarked_repeated_eighth_figure_infers_only_reachable_same_string_changes():
     frets = [7, 10, 7, 8, 11, 10, 8, 11, 10, 11, 8, 10, 12, 13, 12, 10]
     strings = [2, 2, 2, 3, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]

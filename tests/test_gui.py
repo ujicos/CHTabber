@@ -77,6 +77,7 @@ def test_desktop_import_select_and_export(tmp_path):
         assert app.title.get() == "input"
         app.silent.set(True)
         app.author.set("Desktop Tester")
+        app.tab_author.set('Original Tabber')
         app.chart_profile.set('Electronic / synth')
         app.difficulty_rating.set("4")
         app.output.set(str(tmp_path / "gui-result.sng"))
@@ -92,7 +93,7 @@ def test_desktop_import_select_and_export(tmp_path):
         assert list(destination.iterdir()) == [destination / 'gui-result.sng']
         assert app.output.get() == str(tmp_path / 'gui-result.sng')
         assert (tmp_path / "gui-result" / "notes.chart").is_file()
-        assert f"charter = Desktop Tester (CHTabber v{__version__})" in (tmp_path / "gui-result" / "song.ini").read_text()
+        assert f"charter = Desktop Tester | Tab revision: Original Tabber (CHTabber v{__version__})" in (tmp_path / "gui-result" / "song.ini").read_text()
         assert "diff_guitar = 4" in (tmp_path / "gui-result" / "song.ini").read_text()
         chart = (tmp_path / "gui-result" / "notes.chart").read_text()
         assert all(f"[{name}Single]" in chart for name in ("Easy", "Medium", "Hard", "Expert"))
@@ -110,6 +111,7 @@ def test_songsterr_gui_import_merge_and_mp3_export(tmp_path):
         pytest.skip("Tk display is unavailable")
     root.withdraw()
     app = App(root, preferences_path=tmp_path / 'preferences.json')
+    app.dense_beat_lines.set(False)  # Existing transport assertions use original ticks.
     app.auto_metadata.set(False)
     app.auto_lyrics.set(False)
     app.overwrite.set(True)

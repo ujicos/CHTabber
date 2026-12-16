@@ -31,6 +31,7 @@ def main(argv=None):
     export.add_argument("--title")
     export.add_argument("--artist")
     export.add_argument("--author", "--charter", dest="author", help="Chart author; appends the current CHTabber version automatically")
+    export.add_argument('--tab-author', help='Tab creator/revision-author credit; Songsterr fills this automatically')
     export.add_argument("--expert-only", action="store_true", help="Skip automatic Easy/Medium/Hard reductions")
     export.add_argument("--overwrite", action="store_true", help="Reuse the exact output name, replacing its package and chart folder; skips versioning")
     export.add_argument('--sng-directory', type=Path, help='Also export only the .sng to this Clone Hero charts folder; editable files stay beside --output')
@@ -38,6 +39,7 @@ def main(argv=None):
     export.add_argument('--chart-vocals', action='store_true', help='Chart a pitched vocal melody, keeping breathing pauses empty and using lead in long gaps')
     export.add_argument('--vocal-track', type=int, help='Vocal melody track ID')
     export.add_argument('--no-trim-silence', action='store_true', help='Preserve long silent audio tails')
+    export.add_argument('--normal-beat-lines', dest='dense_beat_lines', action='store_false', help='Keep the original beat-line density instead of the denser timing-preserving grid')
     export.add_argument("--difficulty-rating", type=int, choices=range(7), help="Override estimated guitar intensity (0–6)")
     export.add_argument("--album")
     export.add_argument("--year")
@@ -98,10 +100,12 @@ def main(argv=None):
                                  title=args.title or (info.title if info else None),
                                  artist=args.artist or (info.artist if info else None),
                                  author=args.author,
+                                 tab_author=args.tab_author,
                                  auto_version=not args.overwrite, overwrite=args.overwrite,
                                  sng_directory=args.sng_directory,
                                  chart_profile=args.chart_profile, chart_vocals=args.chart_vocals,
                                  vocal_track_id=args.vocal_track, trim_silence=not args.no_trim_silence,
+                                 dense_beat_lines=args.dense_beat_lines,
                                  generate_difficulties=not args.expert_only, difficulty_rating=args.difficulty_rating,
                                  rhythm_track_id=args.merge_rhythm,
                                  auto_metadata=not args.no_metadata, album=args.album, year=args.year, genre=args.genre,

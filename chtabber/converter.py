@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field, replace
 import math
+import json
 import re
 from pathlib import Path
 import shutil
@@ -19,6 +20,9 @@ from .difficulty import estimate_rating, generate_lower_difficulties, validate_r
 from .output import output_path, publish_overwrite
 from .arrangement import resolve_profile, interpret_track, vocal_to_guitar
 from .audio_tail import trailing_silence_cut, reconcile_chart_tail
+from .quality import audit_mapping
+from . import __version__
+from .beat_grid import dense_beat_grid
 
 AUDIO_EXTENSIONS = {".ogg", ".opus", ".mp3", ".wav"}
 
@@ -63,7 +67,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             generate_difficulties: bool = True, difficulty_rating: int | None = None,
             auto_version: bool = False, overwrite: bool = False,
             chart_profile: str = 'auto', chart_vocals: bool = False, vocal_track_id: int | None = None,
-            trim_silence: bool = False) -> ConversionResult:
+            trim_silence: bool = False, tab_author: str | None = None, dense_beat_lines: bool = False) -> ConversionResult:
     input_path, output = Path(input_path), Path(output)
     output = output_path(output, auto_version=auto_version, overwrite=overwrite)
     folder = output.with_suffix("")
@@ -74,6 +78,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if merge_mode not in {"blend", "gaps", "layer"}:
         raise ValueError("Merge style must be blend, gaps, or layer.")
     song = song or load_song(input_path)
+    tab_author = tab_author or song.source_info.get('tab_author') or None
     profile = resolve_profile(chart_profile, genre)
     validate_lyric_offset(lyric_offset_ms)
     if not lyrics_enabled:
@@ -129,6 +134,12 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if not notes:
         raise ValueError("The selected track has no convertible notes.")
     warnings = list(song.warnings)
+    quality = audit_mapping(track, notes)
+    warnings.append(f'Whole-song quality scan: {quality["avoidable_pitch_reversals"]} avoidable pitch reversals '
+                    f'({quality["required_position_resets"]} five-fret position resets required), '
+                    f'{len(quality["repeated_pitch_switches"])} repeated-pitch color changes, '
+                    f'{len(quality["technique_mismatches"])} repeated-motif technique differences. '
+                    'Five-fret position shifts and source-only technique choices can require manual review.')
     warnings.append(f'Chart profile: {profile}.')
     if vocal_message:
         warnings.append(vocal_message)
@@ -204,9 +215,23 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     seconds = song.seconds_at(max(last_tick, end_tick, lyric_end, song.end_tick + 4 * 480)) + 2
     if trim_end is not None:
         seconds = trim_end + padding_seconds
-    metadata = {"name": title, "artist": artist, "charter": author_credit(author), "diff_guitar": str(tier),
+    metadata = {"name": title, "artist": artist, "charter": author_credit(author, tab_author), "diff_guitar": str(tier),
                 "song_length": str(round(seconds * 1000) + max(0, chart_offset_ms)),
                 "preview_start_time": str(round(padding_seconds * 1000)), "delay": str(chart_offset_ms)}
+    if tab_author:
+        metadata['tab_author'] = text_value(tab_author)
+        metadata['tab_author_role'] = song.source_info.get('tab_author_role', 'provided credit')
+    if song.source_info.get('kind') == 'Songsterr':
+        for key, source_key in [('songsterr_id', 'song_id'), ('songsterr_revision', 'revision_id'), ('songsterr_url', 'url')]:
+            metadata[key] = text_value(song.source_info.get(source_key, ''))
+    provenance = {'format_version': 1, 'source': {**song.source_info, 'tab_author': tab_author},
+                  'conversion': {'chtabber_version': __version__, 'author': author or '',
+                    'lead_track_id': track.id, 'rhythm_track_id': rhythm_track_id, 'merge_mode': merge_mode,
+                    'chart_profile': profile, 'hopo_mode': hopo_mode, 'lead_in_seconds': lead_in_seconds,
+                    'chart_offset_ms': chart_offset_ms, 'sustain_beats': sustain_beats, 'sustain_gap_beats': sustain_gap_beats,
+                    'max_chord': max_chord, 'technique_ranges': technique_ranges, 'chart_vocals': chart_vocals,
+                    'vocal_track_id': vocal_track_id, 'trim_silence': trim_silence,
+                    'generate_difficulties': generate_difficulties, 'difficulty_rating': tier}}
     if song.lyrics:
         metadata["lyrics"] = "True"
     for key, value in (("album", album), ("year", year), ("genre", genre)):
@@ -214,7 +239,17 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             metadata[key] = text_value(value)
     output.parent.mkdir(parents=True, exist_ok=True)
     chart = render_chart(song, notes, title, artist, audio_name, source_track=track, hopo_mode=hopo_mode, author=author,
-                         lower_difficulties=lower)
+                         lower_difficulties=lower, tab_author=tab_author)
+    provenance['conversion']['dense_beat_lines'] = dense_beat_lines
+    if dense_beat_lines:
+        chart, grid = dense_beat_grid(chart,song,notes)
+        provenance['conversion']['beat_grid'] = grid
+        metadata['chtabber_grid_subdivisions'] = str(grid['subdivisions_per_quarter'])
+        metadata['chtabber_grid_tempo_multiplier'] = str(grid['tempo_multiplier'])
+        warnings.append(f'Dense beat lines: {grid["subdivisions_per_quarter"]} per original quarter beat; note times, sustain times, and techniques retained. '
+                        f'Presentation tempo multiplier: {grid["tempo_multiplier"]}.')
+        if grid['limited_density']:
+            warnings.append('Dense grid capped at 16 subdivisions; unquantized/irregular note positions can remain between lines.')
     published_folder = False
     # Stage on the output volume. Only publish a folder after the complete SNG
     # has been written, and clean up our own artifacts if publication fails.
@@ -224,6 +259,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         payload.mkdir()
         (payload / "notes.chart").write_text(chart, encoding="utf-8")
         (payload / "song.ini").write_text("[song]\n" + "".join(f"{k} = {v}\n" for k, v in metadata.items()), encoding="utf-8")
+        if song.source_info or tab_author:
+            (payload / 'chtabber-source.json').write_text(json.dumps(provenance, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
         if cover_art:
             prepare_art(Path(cover_art), payload / "album.jpg")
         if audio:

@@ -55,6 +55,21 @@ def test_high_picked_melody_keeps_priority_without_hopo_markings():
     assert [(n.tick, n.pitch) for n in blend.notes] == [(n.tick, n.pitch) for n in lead.notes]
 
 
+def test_lower_melodic_bridge_between_lead_phrases_keeps_foreground():
+    patterns=[[70,72,74,75]*4,[67,67,68,63]*4,[72,70,74,75]*4]
+    lead=Track(1,'Lead',[Note(part*7680+i*480,480,pitch) for part,pattern in enumerate(patterns) for i,pitch in enumerate(pattern)])
+    rhythm=Track(2,'Rhythm',[Note(i*480,480,pitch) for i in range(48) for pitch in (36,43,48)])
+    merged,_=merge_lead_rhythm(lead,rhythm,'blend',[0,7680,15360,23040])
+    assert [(n.tick,n.pitch) for n in merged.notes if 7680<=n.tick<15360]==[(n.tick,n.pitch) for n in lead.notes if 7680<=n.tick<15360]
+
+
+def test_lower_ostinato_with_no_following_lead_still_allows_rhythm_focus():
+    lead=Track(1,'Lead',[Note(i*480,480,pitch) for i,pitch in enumerate([67,67,68,63]*4)])
+    rhythm=Track(2,'Rhythm',[Note(i*480,480,pitch) for i in range(32) for pitch in (39,46)])
+    merged,_=merge_lead_rhythm(lead,rhythm,'blend',[0,7680,15360])
+    assert {n.pitch for n in merged.notes if n.tick<7680}=={39,46}
+
+
 def test_blend_never_turns_two_independent_monophonic_riffs_into_chords():
     lead = Track(1, "Lead", [Note(i * 240, 240, p) for i, p in enumerate([62, 63, 62, 60] * 8)])
     rhythm = Track(2, "Rhythm", [Note(i * 240, 240, p) for i, p in enumerate([44, 51, 55, 51] * 8)])

@@ -53,6 +53,7 @@ class Song:
     solos: list[tuple[int, int]] = field(default_factory=list)
     lyrics: list[Lyric] = field(default_factory=list)
     vocal_tracks: list[Track] = field(default_factory=list)
+    source_info: dict = field(default_factory=dict)
 
     def seconds_at(self, tick: int) -> float:
         seconds, previous, tempo = 0.0, 0, 500_000

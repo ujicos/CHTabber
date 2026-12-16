@@ -131,6 +131,11 @@ def notation_song(info: SongsterrInfo, parts: list[tuple[int, dict]]) -> Song:
     if not measures:
         raise ValueError("Songsterr returned no measures. Import a local Guitar Pro file instead.")
     song = Song(info.title, info.artist, warnings=list(info.warnings))
+    credit = info.data.get('author') or {}
+    name = (credit.get('name') or credit.get('profileName') or '') if isinstance(credit, dict) else str(credit)
+    song.source_info = {'kind': 'Songsterr', 'url': f'{BASE}/a/wsa/tab-s{info.song_id}',
+                        'song_id': info.song_id, 'revision_id': info.revision_id,
+                        'tab_author': name, 'tab_author_role': 'revision author'}
     song.preferred_track_id = info.preferred_track_id
     signature, tick = [4, 4], 0
     for measure in measures:
@@ -268,6 +273,7 @@ def sync_to_video(song: Song, video: Video) -> Song:
     if any(b <= a for a, b in zip(points, points[1:])):
         raise ValueError("Video sync timestamps are not increasing. Turn off Songsterr sync and align manually.")
     target = copy.deepcopy(song)
+    target.source_info = {**song.source_info, 'sync_video_id': video.id}
     padding = round(points[0] * RESOLUTION * 2)  # Pre-roll at 120 BPM, half-ms precision.
     target.tempos = {0: 500_000}
     for index, (start, end) in enumerate(zip(ticks, ticks[1:])):

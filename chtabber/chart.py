@@ -18,10 +18,14 @@ def quoted(value: str) -> str:
     return text_value(value).replace('"', "'").replace("\\", "/")
 
 
-def author_credit(author: str | None = None) -> str:
+def author_credit(author: str | None = None, tab_author: str | None = None) -> str:
     name = quoted(author or "").strip()
     # Pasted credits from previous exports should get one current version tag.
     name = re.sub(r"(?:\s*\(CHTabber v[^()]+\))+\s*$", "", name, flags=re.IGNORECASE).strip()
+    if tab_author:
+        label = f'Tab revision: {quoted(tab_author)}'
+        if name != label and not name.endswith(' | '+label):
+            name = f'{name} | {label}' if name else label
     return f"{name} (CHTabber v{__version__})" if name else f"CHTabber v{__version__}"
 
 
@@ -126,6 +130,62 @@ def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=No
     return list(reversed(result))
 
 
+def _repair_melodic_contours(planned, signatures=None):
+    """Reconcile single-note motion across arbitrary mapping-window boundaries.
+
+    Prefer the planned colors, but spend those colors before reversing a small
+    pitch movement. Sequences needing more than five ascending colors can still
+    reposition; octave-plus jumps, chords, opens, and real rests start a new run.
+    """
+    repaired = list(planned)
+    run = []
+    def finish():
+        if len(run) < 2:
+            return
+        layers = []
+        previous_pitch = None
+        for index in run:
+            _, notes, suggested = planned[index]
+            pitch = next(iter(notes))
+            layer = {}
+            for lane in range(5):
+                fit = (lane-suggested[0]) ** 2
+                if not layers:
+                    layer[lane] = (0, 0.0, fit), None
+                    continue
+                choices = []
+                for previous_lane, (cost, _) in layers[-1].items():
+                    motion = lane-previous_lane
+                    direction = pitch-previous_pitch
+                    if (direction and not motion) or (not direction and motion):
+                        continue
+                    reset = bool(direction and motion*direction < 0)
+                    candidate = (cost[0]+reset, cost[1]+(1/abs(direction) if reset else 0), cost[2]+fit)
+                    choices.append((candidate, previous_lane))
+                layer[lane] = min(choices)
+            layers.append(layer)
+            previous_pitch = pitch
+        lane = min(layers[-1], key=lambda lane: layers[-1][lane][0])
+        for index, layer in zip(reversed(run), reversed(layers)):
+            tick, notes, _ = planned[index]
+            repaired[index] = tick, notes, (lane,)
+            lane = layer[lane][1]
+    for index, (tick, notes, _) in enumerate(planned):
+        melodic = len(notes) == 1 and None not in notes and (not signatures or len(signatures[tick]) == 1)
+        interrupted = False
+        if run and melodic:
+            previous_tick, previous_notes, _ = planned[run[-1]]
+            interrupted = (abs(next(iter(notes))-next(iter(previous_notes))) > 12
+                           or tick > previous_tick+max(previous_notes.values())+RESOLUTION//2)
+        if not melodic or interrupted:
+            finish()
+            run = []
+        if melodic:
+            run.append(index)
+    finish()
+    return repaired
+
+
 def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sustain_gap_beats: float = 0.25,
               phrase_starts: list[int] | None = None):
     if max_chord not in range(1, 6):
@@ -176,6 +236,7 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
     melody = _melody_anchors([event for events in phrases.values() for event in events])
     for events in phrases.values():
         planned.extend((tick, source, lanes) for (tick, source), lanes in zip(events, _phrase_lanes(events, signatures, anchors, melody)))
+    planned = _repair_melodic_contours(planned, signatures)
     # A tied note may still be ringing when another string is attacked. Keep
     # that other pitch off its occupied lane, rather than flattening the dyad.
     active = {}
@@ -237,11 +298,11 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
 
 def render_chart(song: Song, notes, title: str, artist: str, audio_name: str,
                  source_track: Track | None = None, hopo_mode: str = "source", author: str | None = None,
-                 lower_difficulties=None) -> str:
+                 lower_difficulties=None, tab_author: str | None = None) -> str:
     if hopo_mode not in {"guitar", "source", "auto", "strum"}:
         raise ValueError("HOPO mode must be guitar, source, auto, or strum.")
     lines = ['[Song]', '{', f'  Name = "{quoted(title)}"', f'  Artist = "{quoted(artist)}"',
-             f'  Charter = "{author_credit(author)}"', f'  Resolution = {RESOLUTION}', '  Offset = 0',
+             f'  Charter = "{author_credit(author, tab_author or song.source_info.get("tab_author"))}"', f'  Resolution = {RESOLUTION}', '  Offset = 0',
              f'  MusicStream = "{audio_name}"', '}', '[SyncTrack]', '{']
     sync = []
     for tick, tempo in sorted(song.tempos.items()):
