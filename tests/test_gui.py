@@ -16,6 +16,7 @@ from chtabber.model import Note, Song, Track
 from chtabber.songsterr import SongsterrInfo, Video
 from chtabber.metadata import MusicMetadata
 from PIL import Image
+from test_video import clip
 
 
 def test_preferences_survive_desktop_process_restart(tmp_path):
@@ -42,7 +43,7 @@ app.close()
     assert json.loads(result.stdout) == {'author': 'Restart Tester', 'sng_directory': str(tmp_path / 'Game Songs')}
 
 
-def test_desktop_import_select_and_export(tmp_path):
+def test_desktop_import_select_and_export(tmp_path, clip):
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -81,6 +82,10 @@ def test_desktop_import_select_and_export(tmp_path):
         app.chart_profile.set('Electronic / synth')
         app.difficulty_rating.set("4")
         app.output.set(str(tmp_path / "gui-result.sng"))
+        with patch('chtabber.gui.filedialog.askopenfilename',return_value=str(clip)):
+            app.browse_music_video()
+        assert app.bundle_video.get() and app.music_video_file.get()==str(clip)
+        app.video_offset.set('100')
         destination = tmp_path / 'Game Songs'
         with patch('chtabber.gui.filedialog.askdirectory', return_value=str(destination)):
             app.browse_sng_directory()
@@ -95,6 +100,8 @@ def test_desktop_import_select_and_export(tmp_path):
         assert (tmp_path / "gui-result" / "notes.chart").is_file()
         assert f"charter = Desktop Tester | Tab revision: Original Tabber (CHTabber v{__version__})" in (tmp_path / "gui-result" / "song.ini").read_text()
         assert "diff_guitar = 4" in (tmp_path / "gui-result" / "song.ini").read_text()
+        assert (tmp_path/'gui-result'/'video.webm').is_file()
+        assert 'video_start_time = -2900' in (tmp_path/'gui-result'/'song.ini').read_text()
         chart = (tmp_path / "gui-result" / "notes.chart").read_text()
         assert all(f"[{name}Single]" in chart for name in ("Easy", "Medium", "Hard", "Expert"))
         assert 'Chart profile: electronic.' in app.status.get('1.0', 'end')

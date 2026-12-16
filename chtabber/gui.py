@@ -29,8 +29,8 @@ class App:
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
         root.title(f"CHTabber {__version__} · Guitar Pro / Songsterr / MIDI")
-        root.geometry("860x810")
-        root.minsize(760, 730)
+        root.geometry("1000x850")
+        root.minsize(960, 780)
         root.protocol("WM_DELETE_WINDOW", self.close)
         style = ttk.Style(root)
         if "vista" in style.theme_names():
@@ -63,6 +63,10 @@ class App:
         self.sustain = tk.StringVar(value="0.5")
         self.link = tk.StringVar()
         self.youtube = tk.StringVar()
+        self.bundle_video = tk.BooleanVar(value=False)
+        self.music_video_url = tk.StringVar()
+        self.music_video_file = tk.StringVar()
+        self.video_offset = tk.StringVar(value='0')
         self.merge = tk.BooleanVar(value=False)
         self.merge_mode = tk.StringVar(value="Follow musical part")
         self.use_sync = tk.BooleanVar(value=True)
@@ -94,6 +98,24 @@ class App:
         difficulty_page = ttk.Frame(self.notebook, padding=14)
         self.notebook.add(song_page, text="1 · Song & guitar parts")
         self.notebook.add(audio_page, text="2 · Audio & export")
+        video_page = ttk.Frame(self.notebook,padding=14)
+        video_page.columnconfigure(1,weight=1)
+        self.notebook.add(video_page,text='Music video')
+        bundle=ttk.Checkbutton(video_page,text='Bundle music video',variable=self.bundle_video)
+        bundle.grid(row=0,column=0,columnspan=3,sticky='w',pady=10)
+        self.controls.append((bundle,'normal'))
+        self.field(video_page,1,'Video YouTube URL',self.music_video_url)
+        self.field(video_page,2,'Or local video',self.music_video_file,self.browse_music_video)
+        self.field(video_page,3,'Video offset (ms)',self.video_offset)
+        ttk.Label(video_page,text='Choose a video URL or a local file. Leave both blank to use the backing YouTube URL.\n'
+                  'Only the selected video is downloaded; playlist/radio parameters are ignored.\n\n'
+                  'Exports video.webm (VP8, up to 720p/30 fps) into the package and editable folder.\n'
+                  'Video sound is removed, so your selected backing audio remains the soundtrack.\n'
+                  'Start padding is accounted for automatically. Positive video offset skips forward\n'
+                  'into the clip; negative delays it further. A different music-video edit may need adjustment.\n\n'
+                  'Enable Settings → Gameplay → Song Videos in Clone Hero after rescanning.\n'
+                  'Video downloads and encoding make exports larger and take longer.',
+                  wraplength=850).grid(row=4,column=0,columnspan=3,sticky='w',pady=14)
         self.notebook.add(metadata_page, text="3 · Artwork & tags")
         self.notebook.add(guitar_page, text="4 · Guitar logic")
         self.notebook.add(lyrics_page, text="5 · Lyrics")
@@ -381,6 +403,10 @@ class App:
 
     def set_song(self, song):
         self.song = song
+        self.bundle_video.set(False)
+        self.music_video_url.set('')
+        self.music_video_file.set('')
+        self.video_offset.set('0')
         self.tab_author.set(song.source_info.get('tab_author', ''))
         self.vocal_choices['values'] = [f'{t.id}. {t.name or "Vocal melody"}' for t in song.vocal_tracks if t.notes]
         self.vocal_choices.set('')
@@ -565,6 +591,13 @@ class App:
         if path:
             self.sng_directory.set(path)
 
+    def browse_music_video(self):
+        path=filedialog.askopenfilename(filetypes=[('Music video','*.mp4 *.webm *.mkv *.mov *.avi *.ogv *.mpeg')])
+        if path:
+            self.music_video_file.set(path)
+            self.music_video_url.set('')
+            self.bundle_video.set(True)
+
     def export(self):
         try:
             if self.song is None or self.tracks.current() < 0:
@@ -588,6 +621,9 @@ class App:
                           rhythm_track_id=rhythm_id, info=self.info, youtube_url=self.youtube.get().strip(),
                           use_sync=self.use_sync.get(), progress=self.progress.put)
             kwargs['sng_directory'] = self.sng_directory.get().strip() or None
+            kwargs.update(bundle_video=self.bundle_video.get(),video_url=self.music_video_url.get().strip(),
+                          video_file=self.music_video_file.get().strip() or None,
+                          video_offset_ms=int(self.video_offset.get()) if self.bundle_video.get() else 0)
             kwargs.update(sustain_gap_beats=float(self.sustain_gap.get()), chart_offset_ms=int(self.chart_offset.get()),
                           album=self.album.get(), year=self.year.get(), genre=self.genre.get(),
                           cover_art=self.cover_art.get() or None,

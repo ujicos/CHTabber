@@ -40,6 +40,11 @@ def main(argv=None):
     export.add_argument('--vocal-track', type=int, help='Vocal melody track ID')
     export.add_argument('--no-trim-silence', action='store_true', help='Preserve long silent audio tails')
     export.add_argument('--normal-beat-lines', dest='dense_beat_lines', action='store_false', help='Keep the original beat-line density instead of the denser timing-preserving grid')
+    video=export.add_mutually_exclusive_group()
+    video.add_argument('--music-video',metavar='URL',help='Bundle this YouTube music video as video.webm, separately from backing audio')
+    video.add_argument('--music-video-file',type=Path,help='Bundle a local music video after VP8 WebM conversion')
+    video.add_argument('--bundle-video',action='store_true',help='Bundle the backing YouTube recording as video too')
+    export.add_argument('--video-offset-ms',type=int,default=0,help='Positive skips into video; negative delays video; start padding is handled automatically')
     export.add_argument("--difficulty-rating", type=int, choices=range(7), help="Override estimated guitar intensity (0–6)")
     export.add_argument("--album")
     export.add_argument("--year")
@@ -106,6 +111,8 @@ def main(argv=None):
                                  chart_profile=args.chart_profile, chart_vocals=args.chart_vocals,
                                  vocal_track_id=args.vocal_track, trim_silence=not args.no_trim_silence,
                                  dense_beat_lines=args.dense_beat_lines,
+                                 bundle_video=bool(args.bundle_video or args.music_video or args.music_video_file),
+                                 video_url=args.music_video or '',video_file=args.music_video_file,video_offset_ms=args.video_offset_ms,
                                  generate_difficulties=not args.expert_only, difficulty_rating=args.difficulty_rating,
                                  rhythm_track_id=args.merge_rhythm,
                                  auto_metadata=not args.no_metadata, album=args.album, year=args.year, genre=args.genre,

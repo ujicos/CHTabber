@@ -12,12 +12,14 @@ from .lyrics import fetch_synced_lyrics, lrc_to_song, validate_lyric_offset
 from .difficulty import validate_rating
 from .output import output_path, deliver_package
 from .arrangement import resolve_profile
+from .video import download_video,validate_video_offset,MAX_VIDEO_BYTES
 
 
 def export_song(source, output, *, song, info: SongsterrInfo | None = None,
                 youtube_url: str = "", use_sync: bool = True, cache: Path | None = None,
                 progress=None, auto_metadata: bool = False, auto_lyrics: bool = False,
-                sng_directory: Path | str | None = None, **kwargs):
+                sng_directory: Path | str | None = None, bundle_video: bool = False,
+                video_url: str = '', video_file: Path | str | None = None, video_offset_ms: int = 0, **kwargs):
     output = Path(output)
     if sng_directory:
         sng_directory = Path(sng_directory).expanduser()
@@ -72,6 +74,18 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
         if primary == kwargs["rhythm_track_id"]:
             raise ValueError("Choose different lead and rhythm tracks.")
     warnings = []
+    validate_video_offset(video_offset_ms)
+    if bundle_video:
+        if video_file and video_url:
+            raise ValueError('Choose a music video URL or a local music video, not both.')
+        if video_file:
+            path=Path(video_file)
+            if not path.is_file() or not 0 < path.stat().st_size <= MAX_VIDEO_BYTES:
+                raise ValueError('Choose an existing music video file smaller than 512 MB.')
+        elif video_url or youtube_url:
+            video_url=f'https://www.youtube.com/watch?v={youtube_id(video_url or youtube_url)}'
+        else:
+            raise ValueError('Bundle music video needs a video URL or local video file.')
     if auto_metadata:
         if progress:
             progress("Looking up album artwork, release year, and genre…")
@@ -118,9 +132,13 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
             warnings.append(f"Retrieved synchronized lyrics from {source}; review recording-version alignment.")
         except ValueError as exc:
             warnings.append(f"Lyrics unavailable: {exc}")
+    if bundle_video:
+        kwargs['music_video']=Path(video_file) if video_file else download_video(video_url,Path.cwd()/'.chtabber-cache'/'video',progress)
+        kwargs['video_offset_ms']=video_offset_ms
+        kwargs['video_source_url']=video_url if not video_file else ''
     if progress:
         progress("Mapping notes and packaging the chart + audio…")
-    result = convert(source, output, song=song, **kwargs)
+    result = convert(source, output, song=song, progress=progress, **kwargs)
     if sng_directory:
         result.package = deliver_package(result.package, sng_directory, overwrite=kwargs.get('overwrite', False))
         warnings.append(f'Exported .sng to {result.package.parent}. Editable files remain in {result.chart_folder}.')

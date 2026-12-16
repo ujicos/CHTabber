@@ -23,6 +23,7 @@ from .audio_tail import trailing_silence_cut, reconcile_chart_tail
 from .quality import audit_mapping
 from . import __version__
 from .beat_grid import dense_beat_grid
+from .video import prepare_video, validate_video_offset, MAX_VIDEO_BYTES
 
 AUDIO_EXTENSIONS = {".ogg", ".opus", ".mp3", ".wav"}
 
@@ -67,12 +68,18 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             generate_difficulties: bool = True, difficulty_rating: int | None = None,
             auto_version: bool = False, overwrite: bool = False,
             chart_profile: str = 'auto', chart_vocals: bool = False, vocal_track_id: int | None = None,
-            trim_silence: bool = False, tab_author: str | None = None, dense_beat_lines: bool = False) -> ConversionResult:
+            trim_silence: bool = False, tab_author: str | None = None, dense_beat_lines: bool = False,
+            music_video: Path | str | None = None, video_offset_ms: int = 0, video_source_url: str = '', progress=None) -> ConversionResult:
     input_path, output = Path(input_path), Path(output)
     output = output_path(output, auto_version=auto_version, overwrite=overwrite)
     folder = output.with_suffix("")
     validate_lead_in(lead_in_seconds)
     validate_rating(difficulty_rating)
+    validate_video_offset(video_offset_ms)
+    if music_video:
+        music_video=Path(music_video)
+        if not music_video.is_file() or not 0 < music_video.stat().st_size <= MAX_VIDEO_BYTES:
+            raise ValueError('Choose an existing music video file smaller than 512 MB.')
     if not isinstance(chart_offset_ms, int) or abs(chart_offset_ms) > 60_000:
         raise ValueError("Chart offset must be whole milliseconds between -60000 and 60000.")
     if merge_mode not in {"blend", "gaps", "layer"}:
@@ -234,6 +241,12 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
                     'generate_difficulties': generate_difficulties, 'difficulty_rating': tier}}
     if song.lyrics:
         metadata["lyrics"] = "True"
+    if music_video:
+        metadata['video']='video.webm'
+        metadata['video_start_time']=str(video_offset_ms-round(padding_seconds*1000))
+        provenance['conversion']['music_video']={'source_url':video_source_url,'offset_ms':video_offset_ms,
+                                                'video_start_time':int(metadata['video_start_time'])}
+        warnings.append('Bundled VP8 video.webm without its audio; video start compensates for start padding. Enable Song Videos in Clone Hero and review video alignment.')
     for key, value in (("album", album), ("year", year), ("genre", genre)):
         if value:
             metadata[key] = text_value(value)
@@ -259,7 +272,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         payload.mkdir()
         (payload / "notes.chart").write_text(chart, encoding="utf-8")
         (payload / "song.ini").write_text("[song]\n" + "".join(f"{k} = {v}\n" for k, v in metadata.items()), encoding="utf-8")
-        if song.source_info or tab_author:
+        if song.source_info or tab_author or music_video:
             (payload / 'chtabber-source.json').write_text(json.dumps(provenance, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
         if cover_art:
             prepare_art(Path(cover_art), payload / "album.jpg")
@@ -274,6 +287,12 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
                 warnings.append("Backing audio is copied as supplied; check its alignment in Moonscraper.")
         else:
             _silence(payload / audio_name, seconds)
+        if music_video:
+            if progress:
+                progress('Encoding optional music video to VP8 WebM… This can take a few minutes.')
+            prepare_video(music_video,payload/'video.webm')
+            if progress:
+                progress('Packaging chart, audio, and music video…')
         package = staging / "output.sng"
         write_sng(package, metadata, {path.name: path for path in payload.iterdir() if path.name != "song.ini"})
         if overwrite:

@@ -2,6 +2,10 @@
 
 # CHTabber
 
+**This project is entirely AI-made, including its code and documentation.**
+
+Its charting rules were informed by a limited set of community charts. No machine-learning model was trained on those charts, and the small reference set does not represent every genre or charting style.
+
 Convert **Songsterr tabs, Guitar Pro files, and musical MIDI** into editable **Clone Hero five-fret guitar charts** and `.sng` packages.
 
 CHTabber provides a Windows desktop app and a command-line interface. It creates a detailed Expert chart, generates simpler Easy/Medium/Hard parts, and packages your backing audio, artwork, metadata, and available timed lyrics. Open the exported `notes.chart` in [Moonscraper](https://github.com/FireFox2000000/Moonscraper-Chart-Editor) to review and finish it.
@@ -19,7 +23,7 @@ CHTabber provides a Windows desktop app and a command-line interface. It creates
 | Backing audio | Local `.ogg`, `.opus`, `.mp3`, or `.wav`, or a selected YouTube recording |
 | Timed lyrics | Embedded score/MIDI lyrics, a local `.lrc` file, or matching synchronized lyrics when available |
 
-Features include lead/rhythm merging, genre profiles, optional vocal-melody charting, HOPO/tap interpretation, practice sections, solo ranges, sustain gaps, start padding, silent-tail trimming, and an editable 0–6 guitar intensity estimate.
+Features include lead/rhythm merging, genre profiles, optional vocal-melody charting, HOPO/tap interpretation, practice sections, solo ranges, sustain gaps, start padding, silent-tail trimming, optional bundled music videos, and an editable 0–6 guitar intensity estimate.
 
 ## Quick start (Windows)
 
@@ -63,6 +67,7 @@ Exports receive a version suffix and a counter when needed. Enable **Overwrite e
 | Tab | Main options |
 | --- | --- |
 | **Artwork & tags** | Artist/title metadata, album, year, genre, cover art, chart author, and tab revision author |
+| **Music video** | Optional YouTube/local music video and a separate video offset |
 | **Guitar logic** | Technique interpretation, practice sections/solos, manual tap/HOPO/strum ranges, and start padding |
 | **Lyrics** | Include timed lyrics, override with an `.lrc` file, or adjust lyric timing separately |
 | **Difficulties** | Generate Easy/Medium/Hard and use an estimated or manual 0–6 guitar intensity |
@@ -71,6 +76,8 @@ Exports receive a version suffix and a counter when needed. Enable **Overwrite e
 **Guitar-aware** is the default technique interpretation. **Follow tab** keeps imported technique markings without inferred legato. **Technical guitar** can make qualifying continuous lead figures tappable as a gameplay choice. **Electronic / synth** interprets pitches without physical guitar-fret assumptions.
 
 **Chart vocals to guitar?** requires an actual pitched vocal part in the input. Vocal phrases replace lead; short breathing pauses stay empty, and longer gaps use the instrumental part. Lyric text alone cannot provide vocal pitches, and CHTabber does not transcribe vocals from audio.
+
+To include a music video, open **Music video**, enable **Bundle music video**, and paste its YouTube URL or choose a local video. If both video fields are blank, the selected backing YouTube URL is used. Playlist/radio parameters are ignored: only that video is retrieved. The exporter includes a muted **VP8 `video.webm`** in both the `.sng` and editable folder, up to 720p/30 fps; the selected backing audio stays the soundtrack. Video start compensates for start padding automatically. Use **Video offset (ms)** when the music-video edit differs: positive skips forward into the clip, negative delays it. Downloads are limited to 512 MB and four hours; encoding increases export time and package size. Enable **Settings → Gameplay → Song Videos** in Clone Hero and rescan. See the [Clone Hero custom-content guide](https://wiki.clonehero.net/books/guides-and-tutorials/page/custom-content) for playback settings.
 
 **Chart offset (ms)** adjusts the guitar chart against the recording: negative is earlier, positive is later. Start padding defaults to three seconds and shifts audio and chart together. **Denser beat lines** changes the grid representation rather than snapping notes to different times; displayed meter/BPM can change for some subdivisions. See the [detailed guide](docs/USAGE.md) for timing and scoring tradeoffs.
 
@@ -87,6 +94,7 @@ My Song-CH (CHTabber v...)/
   song.ini
   song.ogg                  # Or another supported audio format
   album.jpg                 # When artwork is available
+  video.webm                # When Bundle music video is enabled
   chtabber-source.json      # When source information is available
 ```
 
@@ -145,6 +153,10 @@ Useful options:
 | `--overwrite` | Replace the exact output filename instead of versioning it |
 | `--normal-beat-lines` | Keep the original beat-line density |
 | `--no-trim-silence` | Preserve the original audio ending |
+| `--music-video "https://www.youtube.com/watch?v=VIDEO_ID"` | Bundle a selected YouTube video without changing the backing audio |
+| `--music-video-file "C:\Music\video.mp4"` | Convert and bundle a local video |
+| `--bundle-video` | Also bundle the selected backing YouTube recording as video |
+| `--video-offset-ms -500` | Delay the music video another 500 ms, in addition to start padding |
 
 `--audio`, `--youtube`, and `--silent` are mutually exclusive. The [detailed usage guide](docs/USAGE.md) covers additional settings, sync behavior, and import limits.
 

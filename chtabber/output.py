@@ -76,7 +76,7 @@ def publish_overwrite(package, payload, output, staging):
     had_package = had_folder = new_folder = new_package = False
     if folder.exists():
         for item in folder.iterdir():
-            if item.name not in {'notes.chart', 'song.ini', 'album.jpg', 'song.ogg', 'song.opus', 'song.mp3', 'song.wav', 'chtabber-source.json'}:
+            if item.name not in {'notes.chart', 'song.ini', 'album.jpg', 'song.ogg', 'song.opus', 'song.mp3', 'song.wav', 'video.webm', 'chtabber-source.json'}:
                 target = payload / item.name
                 if not target.exists():
                     if item.is_dir():

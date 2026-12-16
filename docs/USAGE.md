@@ -9,7 +9,7 @@ Choose a guitar part, retrieve a backing MP3 from a selected YouTube recording (
 
 The converter generates detailed **Expert guitar**, plus approximate **Easy, Medium, and Hard** reductions by default. Musical pitches are mapped to five frets automatically; all generated charts remain starting points for human review.
 
-Version **0.9.0** adds denser beat-line export without quantizing notes and preserves lower-register melodic bridges between foreground lead phrases. It retains tab credits/source records, whole-song quality checks, terminal-artifact removal, genre/vocal arrangement, lower difficulties, intensity, sustain gaps, lyrics, remembered preferences, versioned filenames/overwrite, and start padding. Restart the desktop app after updating; its title shows the loaded version.
+Version **0.10.0** adds optional music-video bundling. It retains denser beat lines without note quantization, melodic lead bridges, tab credits/source records, whole-song quality checks, terminal-artifact removal, genre/vocal arrangement, lower difficulties, intensity, sustain gaps, lyrics, remembered preferences, versioned filenames/overwrite, and start padding. Restart the desktop app after updating; its title shows the loaded version.
 
 ## Start on Windows
 
@@ -49,6 +49,16 @@ Copy the `.sng` into a configured Clone Hero song directory and scan songs. Keep
 Or set **Export .sng to** under **Audio & export**: paste your Clone Hero charts folder path or click **Browse…**. Each export places only the `.sng` there; the editable folder and working package stay at **Save .sng as**, so the game does not scan the editable copy too. Leave the folder field blank to export only to the working location. **Export folder and Chart author are saved automatically and restored after restarting**, including when you clear either field. On Windows, preferences live in `%LOCALAPPDATA%\CHTabber\preferences.json`; these settings are independent of charts and app versions. Version naming considers both locations, and **Overwrite existing output** replaces the matching package in both. CLI: `--sng-directory "D:\Clone Hero\Songs"`.
 
 Exports automatically append the loaded app version to the chosen filename, for example `My Song (CHTabber v0.7.0).sng`, and use ` - 2`, ` - 3`, etc. for further exports with that version. The editable folder gets the same name. Reusing an already versioned name does not duplicate the suffix. Check **Overwrite existing output (skip automatic versioning)** under **Audio & export** to replace the exact selected `.sng` and its matching generated folder. The complete replacement is staged before publication; user-added files in the editable folder are preserved. Select the actual existing filename to overwrite it. CLI uses automatic versioning by default; `--overwrite` opts into replacement. The internal Python API retains exact-name/exclusive exports unless `auto_version=True` or `overwrite=True` is supplied.
+
+## Optional music video
+
+Open **Music video** and enable **Bundle music video**. Enter a YouTube video URL or browse to a local video file. Leaving both empty uses the backing YouTube URL. With the checkbox off, no video is retrieved or bundled. Changing the input song resets video selection so a previous song's clip is not accidentally reused.
+
+The output is `video.webm`, VP8, with no audio, up to 1280×720 and 30 fps. It is included in the SNG payload and editable folder; your backing audio is not replaced. Single-video URLs are canonicalized, ignoring playlist/radio parameters. Raw downloads are cached in `.chtabber-cache/video` and are limited to 512 MB and four hours; live/unavailable/sign-in-required videos can fail. Choose a local video if retrieval fails. VP8 encoding can take several minutes and produces substantially larger exports. A failed conversion does not publish a partial song package.
+
+The exporter sets `video_start_time = video_offset_ms - lead_in_ms`. Clone Hero defines positive values as skipping into the clip and negative values as delaying it. For default three-second padding and zero manual offset, the value is `-3000`. Guitar chart calibration does not shift the video automatically. Different recordings/edits require manual video alignment. Enable **Settings → Gameplay → Song Videos**, rescan, and check playback. Format/offset reference: [Clone Hero custom content](https://wiki.clonehero.net/books/guides-and-tutorials/page/custom-content).
+
+CLI: `--music-video "https://www.youtube.com/watch?v=Wlu0Q_8AdF8"`, `--music-video-file "video.mp4"`, or `--bundle-video` to reuse the backing YouTube recording. These choices are mutually exclusive. `--video-offset-ms` adjusts visual alignment separately. The internal converter accepts `music_video=Path(...)`; the shared workflow accepts `bundle_video=True, video_url=...` or `video_file=...`.
 
 ## Genre profiles, vocal melody, and silent endings
 
