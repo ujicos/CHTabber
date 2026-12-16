@@ -1,0 +1,271 @@
+from dataclasses import dataclass, field, replace
+import math
+import re
+from pathlib import Path
+import shutil
+import tempfile
+import wave
+
+from .chart import author_credit, map_notes, render_chart, text_value
+from .importers import load_song
+from .model import Song
+from .merge import merge_lead_rhythm
+from .sng import write_sng
+from .metadata import prepare_art
+from .guitar import analyze_guitar
+from .lead_in import shift_chart, pad_audio, validate_lead_in
+from .lyrics import parse_lrc, lrc_to_song, adjust_score_lyrics, validate_lyric_offset
+from .difficulty import estimate_rating, generate_lower_difficulties, validate_rating
+from .output import output_path, publish_overwrite
+from .arrangement import resolve_profile, interpret_track, vocal_to_guitar
+from .audio_tail import trailing_silence_cut, reconcile_chart_tail
+
+AUDIO_EXTENSIONS = {".ogg", ".opus", ".mp3", ".wav"}
+
+
+@dataclass
+class ConversionResult:
+    package: Path
+    chart_folder: Path
+    note_count: int
+    warnings: list[str]
+    metadata: dict[str, str] = field(default_factory=dict)
+    difficulty_counts: dict[str, int] = field(default_factory=dict)
+
+
+def _silence(path: Path, seconds: float):
+    # A silent backing track keeps a chart-only export usable for editing and
+    # practice. This is explicitly selected, never presented as synthesized music.
+    if not math.isfinite(seconds) or seconds > 4 * 60 * 60:
+        raise ValueError("Silent practice exports are limited to four hours.")
+    frames = math.ceil(max(1, seconds) * 8000)
+    with wave.open(str(path), "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(8000)
+        while frames:
+            count = min(frames, 8000 * 10)
+            stream.writeframes(b"\x00\x00" * count)
+            frames -= count
+
+
+def convert(input_path: Path | str, output: Path | str, *, track_id: int | None = None,
+            audio: Path | str | None = None, silent: bool = False,
+            title: str | None = None, artist: str | None = None, author: str | None = None,
+            max_chord: int = 3, sustain_beats: float = 0.5,
+            song: Song | None = None, rhythm_track_id: int | None = None,
+            sustain_gap_beats: float = 0.25, chart_offset_ms: int = 0,
+            album: str | None = None, year: str | None = None, genre: str | None = None,
+            cover_art: Path | str | None = None, hopo_mode: str = "guitar",
+            auto_sections: bool = True, technique_ranges: str = "",
+            merge_mode: str = "blend", lead_in_seconds: float = 3.0,
+            lyrics_enabled: bool = True, lyrics_file: Path | str | None = None, lyric_offset_ms: int = 0,
+            generate_difficulties: bool = True, difficulty_rating: int | None = None,
+            auto_version: bool = False, overwrite: bool = False,
+            chart_profile: str = 'auto', chart_vocals: bool = False, vocal_track_id: int | None = None,
+            trim_silence: bool = False) -> ConversionResult:
+    input_path, output = Path(input_path), Path(output)
+    output = output_path(output, auto_version=auto_version, overwrite=overwrite)
+    folder = output.with_suffix("")
+    validate_lead_in(lead_in_seconds)
+    validate_rating(difficulty_rating)
+    if not isinstance(chart_offset_ms, int) or abs(chart_offset_ms) > 60_000:
+        raise ValueError("Chart offset must be whole milliseconds between -60000 and 60000.")
+    if merge_mode not in {"blend", "gaps", "layer"}:
+        raise ValueError("Merge style must be blend, gaps, or layer.")
+    song = song or load_song(input_path)
+    profile = resolve_profile(chart_profile, genre)
+    validate_lyric_offset(lyric_offset_ms)
+    if not lyrics_enabled:
+        song = replace(song, lyrics=[])
+    elif lyrics_file:
+        path = Path(lyrics_file)
+        if not path.is_file() or path.stat().st_size > 1024 * 1024:
+            raise ValueError("Choose an existing timed LRC file smaller than 1 MB.")
+        song = lrc_to_song(song, parse_lrc(path.read_text(encoding="utf-8-sig")), chart_offset_ms, lyric_offset_ms)
+    elif song.lyrics:
+        song = adjust_score_lyrics(song, chart_offset_ms, lyric_offset_ms)
+    candidates = [track for track in song.tracks if track.notes and not track.percussion]
+    if not candidates and chart_vocals and song.vocal_tracks:
+        from .model import Track
+        candidates = [Track(0, 'Instrumental fallback (empty)')]
+    if not candidates:
+        raise ValueError("No pitched instrument notes available.")
+    if track_id is None:
+        # Prefer a named guitar part; leave the final choice visible in the GUI.
+        track = next((t for t in candidates if t.id == song.preferred_track_id),
+                     next((t for t in candidates if any(s in t.name.lower() for s in ("guitar", "lead"))), candidates[0]))
+    else:
+        track = next((t for t in candidates if t.id == track_id), None)
+        if track is None:
+            raise ValueError(f"Track {track_id} is empty, percussion, or does not exist. Use 'tracks' to list parts.")
+    merged_count = None
+    if rhythm_track_id is not None:
+        rhythm = next((t for t in candidates if t.id == rhythm_track_id), None)
+        if rhythm is None:
+            raise ValueError("Choose a pitched, nonempty rhythm track.")
+        track, merged_count = merge_lead_rhythm(track, rhythm, merge_mode, song.measure_ticks[::4] or None)
+    track = interpret_track(track, profile)
+    vocal_message = None
+    if chart_vocals:
+        track, vocal_count, phrases, vocal_name = vocal_to_guitar(song, track, vocal_track_id=vocal_track_id)
+        vocal_message = f'Chart vocals to guitar: {vocal_name}, {vocal_count} melody notes across {phrases} phrases. Short breathing pauses stay empty; longer gaps use the selected lead.'
+    tail_message = None
+    raw_tail = None
+    tail_inspected = False
+    if trim_silence and audio and not silent and Path(audio).is_file():
+        try:
+            raw_tail = trailing_silence_cut(Path(audio))
+            tail_inspected = True
+            if raw_tail:
+                song, track, tail_message = reconcile_chart_tail(song, track, raw_tail[0], chart_offset_ms)
+        except ValueError:
+            pass  # The standard audio inspection warning is emitted below.
+    song, track = analyze_guitar(song, track, infer_techniques=hopo_mode == "guitar",
+                                 infer_sections=auto_sections, technique_ranges=technique_ranges,
+                                 chart_offset_ms=chart_offset_ms, profile=profile)
+    song, track, padding_seconds = shift_chart(song, track, lead_in_seconds)
+    notes = map_notes(track, max_chord, sustain_beats, sustain_gap_beats, song.measure_ticks[::2] or None)
+    if not notes:
+        raise ValueError("The selected track has no convertible notes.")
+    warnings = list(song.warnings)
+    warnings.append(f'Chart profile: {profile}.')
+    if vocal_message:
+        warnings.append(vocal_message)
+    if tail_message:
+        warnings.append(tail_message)
+    rating = estimate_rating(song, notes)
+    tier = rating.tier if difficulty_rating is None else difficulty_rating
+    warnings.append(f"Guitar intensity: {tier}/6 ({'estimated' if difficulty_rating is None else 'manual'}; "
+                    f"Expert average {rating.average_nps:.1f} attacks/s, peak four-second window {rating.peak_nps:.1f}/s).")
+    lower = generate_lower_difficulties(song, notes, sustain_gap_beats) if generate_difficulties else {}
+    counts = {"Expert": len(notes), **{name: len(part) for name, part in lower.items()}}
+    if lower:
+        warnings.append("Generated approximate Easy/Medium/Hard reductions; Expert is unchanged. Fret gems: "
+                        + ", ".join(f"{name} {counts[name]}" for name in ("Easy", "Medium", "Hard", "Expert")) + ". Review reduced charts before sharing.")
+    if song.lyrics:
+        warnings.append(f"Embedded {len(song.lyrics)} timed lyric events for Clone Hero; start padding and lyric offset are applied.")
+    elif lyrics_enabled:
+        warnings.append("No timed lyrics were embedded. Enable synchronized lyric lookup or choose a timed .lrc file in Lyrics.")
+    if any(note.open for note in track.notes):
+        warnings.append("Source fret 0 mapped to purple open notes; mixed open/fretted chords become one open attack.")
+    if merged_count is not None:
+        detail = {"blend": "selected a musical part per phrase, with the other part filling rests",
+                  "gaps": "filled lead silence", "layer": "layered both parts"}[merge_mode]
+        warnings.append(f"Merge lead + rhythm: {detail}; included {merged_count} rhythm notes.")
+    warnings.append("Automatic Expert guitar mapping is a starting chart; review fret patterns and sync before sharing.")
+    if audio and silent:
+        raise ValueError("Choose an audio file or silent practice, not both.")
+    trim_end = None
+    if audio:
+        audio = Path(audio)
+        if not audio.is_file() or audio.suffix.lower() not in AUDIO_EXTENSIONS:
+            raise ValueError("Audio must be an existing .ogg, .opus, .mp3, or .wav file.")
+        audio_name = "song.ogg" if padding_seconds else "song" + audio.suffix.lower()
+        if audio.resolve() == output.resolve():
+            raise ValueError("Audio and output must be different files.")
+        if trim_silence:
+            protected_tick = max(max(tick + length for tick, _, length in notes),
+                                 max((item.end_tick or item.tick for item in song.lyrics), default=0))
+            protected_end = song.seconds_at(protected_tick + 4 * 480) - padding_seconds + max(0, chart_offset_ms / 1000)
+            try:
+                if tail_inspected:
+                    if raw_tail:
+                        planned_end = max(raw_tail[0], protected_end+.25)
+                        original_end = sum(raw_tail)
+                        cut = (planned_end, original_end-planned_end) if original_end-planned_end >= 3 else None
+                    else:
+                        cut = None
+                else:
+                    cut = trailing_silence_cut(audio, protected_end)
+                if cut:
+                    trim_end, removed = cut
+                    audio_name = 'song.ogg'
+                    ending_tick = song.tick_at_seconds(trim_end + padding_seconds)
+                    song.end_tick = min(song.end_tick, max(protected_tick, ending_tick - 4 * 480))
+                    song.markers = {tick: label for tick, label in song.markers.items() if tick <= ending_tick}
+                    song.solos = [(start, min(end, ending_tick)) for start, end in song.solos if start < ending_tick]
+                    warnings.append(f'Trimmed {removed:.2f}s of trailing silence; kept 0.75s after audible content and protected chart/lyric endings.')
+            except ValueError as exc:
+                warnings.append(f'Trailing-silence inspection unavailable: {exc}')
+    elif silent:
+        audio_name = "song.wav"
+        warnings.append("Silent practice audio included. No instrument sound was synthesized.")
+    else:
+        raise ValueError("Supply a backing audio file, or choose silent practice (--silent).")
+    title = text_value(title or song.title)
+    artist = text_value(artist or song.artist)
+    year = text_value(year or "")
+    if year and (not re.fullmatch(r"\d{4}", year) or not 1000 <= int(year) <= 9999):
+        raise ValueError("Release year must contain four digits, or be blank.")
+    last_tick = max(n.tick + n.duration for n in track.notes)
+    end_tick = max(t + length for t, _, length in notes) + 4 * 480
+    lyric_end = max((item.end_tick or item.tick for item in song.lyrics), default=0)
+    seconds = song.seconds_at(max(last_tick, end_tick, lyric_end, song.end_tick + 4 * 480)) + 2
+    if trim_end is not None:
+        seconds = trim_end + padding_seconds
+    metadata = {"name": title, "artist": artist, "charter": author_credit(author), "diff_guitar": str(tier),
+                "song_length": str(round(seconds * 1000) + max(0, chart_offset_ms)),
+                "preview_start_time": str(round(padding_seconds * 1000)), "delay": str(chart_offset_ms)}
+    if song.lyrics:
+        metadata["lyrics"] = "True"
+    for key, value in (("album", album), ("year", year), ("genre", genre)):
+        if value:
+            metadata[key] = text_value(value)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    chart = render_chart(song, notes, title, artist, audio_name, source_track=track, hopo_mode=hopo_mode, author=author,
+                         lower_difficulties=lower)
+    published_folder = False
+    # Stage on the output volume. Only publish a folder after the complete SNG
+    # has been written, and clean up our own artifacts if publication fails.
+    with tempfile.TemporaryDirectory(prefix=".chtabber-", dir=output.parent) as staging:
+        staging = Path(staging)
+        payload = staging / "song"
+        payload.mkdir()
+        (payload / "notes.chart").write_text(chart, encoding="utf-8")
+        (payload / "song.ini").write_text("[song]\n" + "".join(f"{k} = {v}\n" for k, v in metadata.items()), encoding="utf-8")
+        if cover_art:
+            prepare_art(Path(cover_art), payload / "album.jpg")
+        if audio:
+            if padding_seconds or trim_end is not None:
+                if trim_end is not None:
+                    pad_audio(audio, payload / audio_name, padding_seconds, trim_end=trim_end)
+                else:
+                    pad_audio(audio, payload / audio_name, padding_seconds)
+            else:
+                shutil.copyfile(audio, payload / audio_name)
+                warnings.append("Backing audio is copied as supplied; check its alignment in Moonscraper.")
+        else:
+            _silence(payload / audio_name, seconds)
+        package = staging / "output.sng"
+        write_sng(package, metadata, {path.name: path for path in payload.iterdir() if path.name != "song.ini"})
+        if overwrite:
+            publish_overwrite(package, payload, output, staging)
+            return ConversionResult(output.resolve(), folder.resolve(), len(notes), warnings, metadata, counts)
+        try:
+            # mkdir is exclusive; no existing output folder can be clobbered.
+            folder.mkdir()
+            published_folder = True
+            for path in payload.iterdir():
+                shutil.copyfile(path, folder / path.name)
+            # Hard-link publication is atomic and fails if the destination exists.
+            # Fall back to exclusive streaming copy on filesystems without links.
+            try:
+                output.hardlink_to(package)
+            except FileExistsError:
+                raise
+            except OSError:
+                created = False
+                try:
+                    with output.open("xb") as target, package.open("rb") as source:
+                        created = True
+                        shutil.copyfileobj(source, target)
+                except BaseException:
+                    if created:
+                        output.unlink(missing_ok=True)
+                    raise
+        except BaseException:
+            if published_folder:
+                shutil.rmtree(folder)
+            raise
+    return ConversionResult(output.resolve(), folder.resolve(), len(notes), warnings, metadata, counts)

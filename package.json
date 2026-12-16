@@ -1,0 +1,12 @@
+{
+  "name": "chtabber-guitar-pro-reader",
+  "private": true,
+  "version": "0.7.3",
+  "description": "Headless modern Guitar Pro importer for CHTabber",
+  "dependencies": {
+    "@coderline/alphatab": "1.9.0"
+  },
+  "devDependencies": {
+    "scan-chart": "^8.0.3"
+  }
+}

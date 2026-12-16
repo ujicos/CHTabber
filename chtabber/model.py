@@ -1,0 +1,74 @@
+from dataclasses import dataclass, field
+
+RESOLUTION = 480
+
+
+@dataclass
+class Note:
+    tick: int
+    duration: int
+    pitch: int
+    open: bool = False
+    # None means no guitar technique information (e.g. ordinary MIDI).
+    hopo: bool | None = None
+    tap: bool = False
+    string: int | None = field(default=None, compare=False)
+    fret: int | None = field(default=None, compare=False)
+    palm_muted: bool = field(default=False, compare=False)
+    technique_override: str | None = field(default=None, compare=False)
+    priority: int = field(default=0, compare=False)
+
+
+@dataclass
+class Track:
+    id: int
+    name: str
+    notes: list[Note] = field(default_factory=list)
+    percussion: bool = False
+    role: str = "instrument"
+    instrument: int | None = None
+
+
+@dataclass
+class Lyric:
+    tick: int
+    text: str
+    end_tick: int | None = None
+    phrase_start: bool = False
+
+
+@dataclass
+class Song:
+    title: str
+    artist: str = "Unknown Artist"
+    tracks: list[Track] = field(default_factory=list)
+    # MIDI microseconds per quarter; time signatures use an actual denominator.
+    tempos: dict[int, int] = field(default_factory=lambda: {0: 500_000})
+    signatures: dict[int, tuple[int, int]] = field(default_factory=lambda: {0: (4, 4)})
+    markers: dict[int, str] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    end_tick: int = 0
+    measure_ticks: list[int] = field(default_factory=list)
+    preferred_track_id: int | None = None
+    solos: list[tuple[int, int]] = field(default_factory=list)
+    lyrics: list[Lyric] = field(default_factory=list)
+    vocal_tracks: list[Track] = field(default_factory=list)
+
+    def seconds_at(self, tick: int) -> float:
+        seconds, previous, tempo = 0.0, 0, 500_000
+        for position, value in sorted(self.tempos.items()):
+            if position > tick:
+                break
+            seconds += (position - previous) * tempo / RESOLUTION / 1_000_000
+            previous, tempo = position, value
+        return seconds + (tick - previous) * tempo / RESOLUTION / 1_000_000
+
+    def tick_at_seconds(self, seconds: float) -> int:
+        elapsed, previous, tempo = 0.0, 0, 500_000
+        for position, value in sorted(self.tempos.items()):
+            duration = (position - previous) * tempo / RESOLUTION / 1_000_000
+            if elapsed + duration > seconds:
+                break
+            elapsed += duration
+            previous, tempo = position, value
+        return max(0, round(previous + (seconds - elapsed) * RESOLUTION * 1_000_000 / tempo))

@@ -1,0 +1,234 @@
+import copy
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import wave
+
+import pytest
+
+from chtabber import audio
+from chtabber.model import Note, Song, Track
+from chtabber.merge import merge_lead_rhythm
+from chtabber.songsterr import (SongsterrInfo, Video, fetch_info, fetch_tab, notation_song,
+                                rank_videos, song_id_from_url, sync_to_video)
+from chtabber.workflow import export_song
+
+
+def sample_part(name="Lead Guitar", fret=3):
+    return {"name": name, "tuning": [64, 59, 55, 50, 45, 40],
+            "automations": {"tempo": [{"measure": 0, "position": 0, "bpm": 120},
+                                        {"measure": 1, "position": 0.5, "bpm": 90}]},
+            "measures": [
+                {"signature": [4, 4], "marker": {"text": "Intro"}, "voices": [{"beats": [
+                    {"duration": [1, 4], "notes": [{"string": 0, "fret": fret}]},
+                    {"duration": [1, 4], "notes": [{"string": 0, "fret": fret, "tie": True}]},
+                    {"duration": [1, 2], "rest": True, "notes": [{"rest": True}]}]}]},
+                {"voices": [{"beats": [
+                    {"duration": [1, 4], "notes": [{"string": 0, "fret": fret + 2}]},
+                    {"duration": [3, 4], "notes": [{"rest": True}]}]}]},
+            ]}
+
+
+def info_fixture():
+    return SongsterrInfo(42, 100, "Original Test Song", "Test Artist",
+                         {"image": "test-image", "tracks": [{"name": "Lead"}, {"name": "Rhythm"}]},
+                         [Video("abcdefghijk", "Recording", [1.25, 3.25, 7.25])])
+
+
+@pytest.mark.parametrize("link", ["42", "https://www.songsterr.com/a/wsa/test-tab-s42",
+                                      "https://www.songsterr.com/a/wsa/test-tab-s42t2?speed=100",
+                                      "https://www.songsterr.com/a/wa/song?id=42",
+                                      "songsterr.com/a/wsa/test-tab-s42?part=2"])
+def test_songsterr_link_formats(link):
+    assert song_id_from_url(link) == 42
+
+
+@pytest.mark.parametrize("link", ["https://songsterr.com.evil.test/a/wsa/test-tab-s42",
+                                      "https://example.com/a/wsa/test-tab-s42", "0", "https://songsterr.com/"])
+def test_invalid_songsterr_links(link):
+    with pytest.raises(ValueError):
+        song_id_from_url(link)
+
+
+def test_songsterr_metadata_and_direct_notes(monkeypatch):
+    meta = {"songId": 42, "revisionId": 100, "title": "Song", "artist": "Artist", "image": "hash",
+            "tracks": [{"name": "Lead", "instrumentId": 30}, {"name": "Drums", "instrumentId": 1024}],
+            "videos": [{"videoId": "abcdefghijk", "status": "done", "feature": "alternative"}]}
+    urls = []
+
+    def client(url):
+        urls.append(url)
+        if "video-points" in url:
+            return [{"videoId": "abcdefghijk", "status": "done", "points": [0, 2, 4]}]
+        if "cloudfront.net" in url:
+            return sample_part()
+        return meta
+    monkeypatch.setattr("chtabber.songsterr.get_json", client)
+    info = fetch_info("42")
+    assert info.artist == "Artist" and len(info.videos) == 1
+    assert info.videos[0].points == [0, 2, 4]
+    song = fetch_tab(info)
+    assert len(song.tracks) == 1
+    assert song.tracks[0].notes[0] == Note(0, 960, 67, hopo=False)
+    assert song.tracks[0].notes[1] == Note(1920, 480, 69, hopo=False)
+    assert song.tempos[2880] == round(60_000_000 / 90)
+    assert song.measure_ticks == [0, 1920, 3840]
+    assert len([u for u in urls if "cloudfront.net" in u]) == 1
+
+
+def test_restricted_song_stops_at_metadata(monkeypatch):
+    monkeypatch.setattr("chtabber.songsterr.get_json", lambda _: {"revisionId": 1, "title": "Song", "isRestricted": True})
+    with pytest.raises(ValueError, match="restricted"):
+        fetch_info("42")
+
+
+def test_sync_measure_boundaries_and_preroll_do_not_mutate_source():
+    info = info_fixture()
+    song = notation_song(info, [(0, sample_part())])
+    synced = sync_to_video(song, info.videos[0])
+    assert song.measure_ticks == [0, 1920, 3840]
+    assert synced.measure_ticks == [1200, 3120, 5040]
+    assert synced.seconds_at(synced.tracks[0].notes[0].tick) == pytest.approx(1.25)
+    assert [synced.seconds_at(t) for t in synced.measure_ticks] == pytest.approx([1.25, 3.25, 7.25])
+    assert song.tracks[0].notes[0].tick == 0
+    assert synced.tempos[3120] == 1_000_000
+
+
+def test_start_only_sync_and_mismatch_validation():
+    song = notation_song(info_fixture(), [(0, sample_part())])
+    starts = Video("abcdefghijk", "Starts only", [1, 3])
+    result = sync_to_video(song, starts)
+    assert result.seconds_at(result.end_tick) == pytest.approx(5)
+    assert any("last measure" in warning for warning in result.warnings)
+    for points in [[1], [1, 1, 2], [1, float("nan"), 3], [-1, 2, 4]]:
+        with pytest.raises(ValueError):
+            sync_to_video(song, Video("abcdefghijk", "Invalid", points))
+    mismatch = Video("01234567890", "Other", [0] * 8)
+    assert rank_videos([mismatch, starts], song)[0] == starts
+
+
+def test_merge_fills_silence_preserves_lead_and_trims_before_next_attack():
+    lead = Track(1, "Lead", [Note(480, 480, 72), Note(1440, 480, 76)])
+    rhythm = Track(2, "Rhythm", [Note(0, 960, 48), Note(480, 240, 50), Note(960, 960, 52),
+                                  Note(1440, 480, 55), Note(1920, 480, 57)])
+    before = copy.deepcopy(lead)
+    merged, count = merge_lead_rhythm(lead, rhythm)
+    assert lead == before
+    assert count == 3
+    assert merged.notes == [Note(0, 480, 48), Note(480, 480, 72), Note(960, 480, 52),
+                             Note(1440, 480, 76), Note(1920, 480, 57)]
+    with pytest.raises(ValueError, match="different"):
+        merge_lead_rhythm(lead, lead)
+
+
+@pytest.mark.parametrize("url", ["https://www.youtube.com/watch?v=abcdefghijk&list=PL123",
+                                     "https://youtu.be/abcdefghijk?t=10", "https://youtube.com/shorts/abcdefghijk"])
+def test_youtube_urls(url):
+    assert audio.youtube_id(url) == "abcdefghijk"
+
+
+def test_youtube_invalid_urls():
+    for url in ["file:///secret", "https://youtube.com.evil.test/watch?v=abcdefghijk", "https://youtube.com/playlist?list=PL123"]:
+        with pytest.raises(ValueError):
+            audio.youtube_id(url)
+
+
+def test_download_and_real_ffmpeg_conversion_with_mocked_transport(tmp_path, monkeypatch):
+    import yt_dlp
+    calls = []
+
+    class Downloader:
+        def __init__(self, options):
+            self.options = options
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def extract_info(self, url, download):
+            calls.append(url)
+            path = Path(self.options["outtmpl"].replace("%(ext)s", "wav"))
+            with wave.open(str(path), "wb") as stream:
+                stream.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                stream.writeframes(b"\x00\x00" * 8000)
+            return {"id": "abcdefghijk", "duration": 1}
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Downloader)
+    path = audio.download_mp3("https://youtu.be/abcdefghijk", tmp_path)
+    assert path.name == "abcdefghijk.mp3" and path.stat().st_size > 100
+    assert audio.download_mp3("https://youtu.be/abcdefghijk", tmp_path) == path
+    assert len(calls) == 1
+    assert not list(tmp_path.glob("audio-*"))
+
+
+def test_failed_download_does_not_leave_partial_mp3(tmp_path, monkeypatch):
+    import yt_dlp
+
+    class Broken:
+        def __init__(self, _):
+            pass
+        def __enter__(self):
+            raise RuntimeError("unavailable")
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Broken)
+    with pytest.raises(ValueError, match="MP3 retrieval failed"):
+        audio.download_mp3("https://youtu.be/abcdefghijk", tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_online_workflow_packages_download_and_sync(tmp_path, monkeypatch):
+    info = info_fixture()
+    song = notation_song(info, [(0, sample_part())])
+    audio_file = tmp_path / "retrieved.mp3"
+    audio_file.write_bytes(b"test transport payload")
+    monkeypatch.setattr("chtabber.workflow.download_mp3", lambda *args: audio_file)
+    result = export_song("songsterr-42.gp", tmp_path / "online.sng", song=song, info=info,
+                         youtube_url=info.videos[0].url, lead_in_seconds=0)
+    assert (result.chart_folder / "song.mp3").read_bytes() == audio_file.read_bytes()
+    chart = (result.chart_folder / "notes.chart").read_text()
+    assert "1200 = N" in chart and "3120 = B 60000" in chart
+    assert any("per-measure" in w for w in result.warnings)
+
+
+def test_invalid_merge_fails_before_download(tmp_path, monkeypatch):
+    info = info_fixture()
+    song = notation_song(info, [(0, sample_part())])
+    monkeypatch.setattr("chtabber.workflow.download_mp3", lambda *args: pytest.fail("must not download"))
+    with pytest.raises(ValueError, match="different"):
+        export_song("local.gp", tmp_path / "invalid.sng", song=song, info=info,
+                    youtube_url=info.videos[0].url, track_id=1, rhythm_track_id=1)
+
+
+def test_link_selected_track_is_preserved_and_zero_frets_are_open(monkeypatch):
+    meta = {"revisionId": 100, "title": "Song", "artist": "Artist", "image": "hash", "tracks": []}
+    monkeypatch.setattr("chtabber.songsterr.get_json", lambda url: [] if "video-points" in url else meta)
+    info = fetch_info("https://songsterr.com/a/wsa/example-tab-s42t1")
+    assert info.preferred_track_id == 2
+    song = notation_song(info, [(0, sample_part(fret=3)), (1, sample_part("Rhythm", fret=0))])
+    assert song.preferred_track_id == 2
+    assert song.tracks[1].notes[0].open
+    assert not song.tracks[0].notes[0].open
+
+
+def test_serialized_tempo_map_tracks_songsterr_anchors_without_drift():
+    import re
+    from chtabber.chart import map_notes, render_chart
+    # Like the reported 158-bar tab: 4/4, ~180 BPM, editorial points rounded to
+    # hundredths of a second, with only measure starts supplied.
+    starts = [round(0.01 + i * 4 / 3, 2) for i in range(158)]
+    song = Song("Timing test", "Artist", tracks=[Track(1, "Guitar", [Note(i * 1920, 480, 60) for i in range(158)])],
+                measure_ticks=[i * 1920 for i in range(159)], end_tick=158 * 1920)
+    synced = sync_to_video(song, Video("abcdefghijk", "Recording", starts))
+    chart = render_chart(synced, map_notes(synced.tracks[0]), synced.title, synced.artist, "song.mp3")
+    # Independently integrate the B events actually written to notes.chart,
+    # rather than relying on Song.seconds_at to verify its own calculations.
+    tempos = [(int(t), int(bpm)) for t, bpm in re.findall(r"(\d+) = B (\d+)", chart)]
+    for tick, expected in zip(synced.measure_ticks, starts):
+        seconds, previous, bpm = 0.0, 0, 120000
+        for position, new_bpm in tempos:
+            if position > tick:
+                break
+            seconds += (position - previous) / 480 * 60000 / bpm
+            previous, bpm = position, new_bpm
+        seconds += (tick - previous) / 480 * 60000 / bpm
+        assert abs(seconds - expected) < 0.001

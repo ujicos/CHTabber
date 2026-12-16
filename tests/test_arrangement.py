@@ -1,0 +1,174 @@
+import copy
+import json
+import math
+import subprocess
+import wave
+
+import mido
+import pytest
+
+from chtabber.arrangement import resolve_profile, vocal_to_guitar, interpret_track
+from chtabber.audio import ffmpeg_executable
+from chtabber.audio_tail import trailing_silence_cut, reconcile_chart_tail
+from chtabber.chart import map_notes
+from chtabber.converter import convert
+from chtabber.importers import load_song
+from chtabber.model import Song, Track, Note
+from chtabber.songsterr import SongsterrInfo, notation_song, sync_to_video, Video, fetch_tab
+from chtabber.workflow import export_song
+from chtabber.guitar import analyze_guitar
+from test_online import sample_part, info_fixture
+
+
+def test_vocal_phrases_keep_breathing_gaps_empty_and_long_gaps_follow_lead():
+    song = Song('Voice', tracks=[Track(1, 'Lead', [Note(t, 240, 48) for t in range(0, 12000, 240)])],
+                vocal_tracks=[Track(8, 'Lead Vocals', [Note(960, 480, 65), Note(1920, 480, 67), Note(7680, 480, 69)])])
+    original = copy.deepcopy(song)
+    result, count, phrases, name = vocal_to_guitar(song, song.tracks[0])
+    assert count == 3 and phrases == 2 and name == 'Lead Vocals'
+    pitches = {(n.tick, n.pitch) for n in result.notes}
+    assert (1440, 48) not in pitches and (1680, 48) not in pitches  # Breath, not instrumental fill.
+    assert (480, 48) in pitches and (3840, 48) in pitches and (8640, 48) in pitches
+    assert {(960, 65), (1920, 67), (7680, 69)} <= pitches
+    assert song == original
+
+
+def test_vocal_pause_uses_actual_tempo_and_note_release():
+    song = Song('Voice', tempos={0: 1000000}, vocal_tracks=[Track(2, 'Vocals', [Note(0, 480, 60), Note(1920, 480, 62)])])
+    lead = Track(1, 'Lead', [Note(960, 960, 48)])
+    combined, _, phrases, _ = vocal_to_guitar(song, lead)
+    assert phrases == 2 and any(n.pitch == 48 for n in combined.notes)
+
+
+def test_electronic_profile_preserves_pitches_but_drops_guitar_fret_assumptions():
+    track = Track(1, 'Synth', [Note(0, 480, 60, open=True, string=2, fret=0, hopo=False)])
+    synth = interpret_track(track, 'electronic')
+    assert not synth.notes[0].open and synth.notes[0].pitch == 60 and synth.notes[0].string is None
+    assert synth.notes[0].hopo is None and track.notes[0].open
+    assert resolve_profile('auto', 'Electro / Hyperpop') == 'electronic'
+    assert resolve_profile('auto', 'Pop punk') == 'guitar'
+    assert resolve_profile('auto', 'Hip-hop') == 'pop'
+
+
+def test_gyo_not_default_for_isolated_triad_and_tied_source_does_not_force_it():
+    notes = [Note(0, 1920, p) for p in (48, 55, 60)] + [Note(480, 480, p) for p in (50, 57, 62)]
+    mapped = map_notes(Track(1, 'Triads', notes))
+    assert tuple(lane for tick, lane, _ in mapped if tick == 0) != (0, 2, 4)
+    assert tuple(lane for tick, lane, _ in mapped if tick == 480) != (0, 2, 4)
+
+
+def test_songsterr_legato_slide_applies_to_destination():
+    part = sample_part()
+    beats = part['measures'][0]['voices'][0]['beats']
+    beats[0]['notes'][0]['slide'] = 'legato'
+    beats[1]['notes'][0].pop('tie', None)
+    beats[1]['notes'][0]['fret'] = 7
+    song = notation_song(info_fixture(), [(0, part)])
+    assert song.tracks[0].notes[1].hopo is True
+
+
+def test_named_midi_vocals_are_separate_and_exported_as_guitar(tmp_path):
+    midi = mido.MidiFile()
+    for name, pitch in [('Lead', 48), ('Vocals', 65)]:
+        midi.tracks.append(mido.MidiTrack([mido.MetaMessage('track_name', name=name),
+                           mido.Message('note_on', note=pitch, velocity=90), mido.Message('note_off', note=pitch, time=480)]))
+    path = tmp_path / 'vocal.mid'
+    midi.save(path)
+    song = load_song(path)
+    assert len(song.tracks) == len(song.vocal_tracks) == 1
+    result = convert(path, tmp_path / 'song.sng', song=song, silent=True, chart_vocals=True)
+    assert any('1 melody notes' in warning for warning in result.warnings)
+
+
+def test_missing_vocal_pitches_fail_before_download(tmp_path, monkeypatch):
+    song = Song('No voice', tracks=[Track(1, 'Lead', [Note(0, 480, 60)])])
+    def unexpected(*args):
+        pytest.fail('Download should not happen with missing vocal notes')
+    monkeypatch.setattr('chtabber.workflow.download_mp3', unexpected)
+    with pytest.raises(ValueError, match='pitched vocal'):
+        export_song('virtual.gp', tmp_path / 'song.sng', song=song, chart_vocals=True, youtube_url='https://youtu.be/abcdefghijk')
+
+
+def test_vocal_sync_offsets_match_instrumental_tracks():
+    song = notation_song(info_fixture(), [(0, sample_part())])
+    song.vocal_tracks = [Track(8, 'Vocals', [Note(0, 480, 65)])]
+    synced = sync_to_video(song, info_fixture().videos[0])
+    assert synced.vocal_tracks[0].notes[0].tick == synced.tracks[0].notes[0].tick
+    assert song.vocal_tracks[0].notes[0].tick == 0
+
+
+def test_silence_trim_protects_end_and_keeps_source(tmp_path):
+    source = tmp_path / 'tail.wav'
+    with wave.open(str(source), 'wb') as w:
+        w.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
+        import array
+        tone = array.array('h', [int(10000*math.sin(2*math.pi*440*i/8000)) for i in range(8000)])
+        w.writeframes(tone.tobytes() + b'\x00\x00' * 8000 * 9)
+    original = source.read_bytes()
+    cut, removed = trailing_silence_cut(source)
+    assert cut == pytest.approx(1.75, abs=.03) and removed > 8
+    assert trailing_silence_cut(source, protected_end=8) is None
+    song = Song('Tail', tracks=[Track(1, 'Lead', [Note(0, 480, 60)])], end_tick=10000)
+    result = convert('virtual.mid', tmp_path / 'trim.sng', song=song, audio=source, trim_silence=True)
+    assert source.read_bytes() == original
+    assert int(result.metadata['song_length']) < 8000
+    assert any('Trimmed' in warning for warning in result.warnings)
+    chart = (result.chart_folder / 'notes.chart').read_text()
+    assert 'MusicStream = "song.ogg"' in chart
+
+
+def test_short_or_entirely_silent_end_not_trimmed(tmp_path):
+    source = tmp_path / 'silent.wav'
+    with wave.open(str(source), 'wb') as w:
+        w.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
+        w.writeframes(b'\x00\x00' * 8000 * 7)
+    assert trailing_silence_cut(source) is None
+
+
+def test_terminal_open_artifact_cannot_prevent_trimming_real_silence():
+    track = Track(1, 'Lead', [Note(0, 480, 60), Note(4800, 19200, 40, open=True)])
+    song = Song('Tail', tracks=[track], end_tick=24000, measure_ticks=list(range(0,24001,1920)))
+    fixed, adapted, message = reconcile_chart_tail(song, track, cutoff_seconds=2)
+    assert len(adapted.notes) == 1 and not adapted.notes[0].open
+    assert fixed.end_tick == 1920
+    assert 'Removed 1 unsupported terminal' in message
+    assert len(track.notes) == 2
+
+
+def test_large_audio_score_mismatch_does_not_erase_the_score():
+    track = Track(1, 'Lead', [Note(i*480, 480, 60) for i in range(30)])
+    song = Song('Mismatch', tracks=[track])
+    _, adapted, message = reconcile_chart_tail(song, track, cutoff_seconds=2)
+    assert adapted is track
+    assert 'check the recording/tab version' in message
+
+
+def test_short_hammer_turns_and_technical_gameplay_taps_are_distinct():
+    pitches = [79, 80, 79, 75, 70, 68, 67, 68]
+    frets = [16, 17, 16, 17, 16, 14, 13, 10]
+    strings = [0, 0, 0, 1, 2, 2, 2, 1]
+    track = Track(1, 'Lead', [Note(i*120, 120, p, hopo=i in (1,2), fret=f, string=s)
+                             for i,(p,f,s) in enumerate(zip(pitches,frets,strings))])
+    song = Song('Figure', tracks=[track])
+    _, conservative = analyze_guitar(song, track)
+    _, technical = analyze_guitar(song, track, profile='technical')
+    assert not any(n.tap for n in conservative.notes)
+    assert sum(n.tap for n in technical.notes) >= 6
+    assert not any(n.tap for n in track.notes)
+
+
+def test_slow_high_notes_do_not_automatically_turn_into_taps():
+    track = Track(1, 'Melody', [Note(i*1920, 1920, pitch, fret=20+i, string=0) for i,pitch in enumerate([70,72,74,75]*3)])
+    _, adapted = analyze_guitar(Song('Slow', tracks=[track]), track, profile='technical')
+    assert not any(n.tap for n in adapted.notes)
+
+
+def test_pitched_vocal_only_input_can_export_without_fake_instrumental_part(tmp_path):
+    midi = mido.MidiFile()
+    midi.tracks.append(mido.MidiTrack([mido.MetaMessage('track_name', name='Vocals'),
+        mido.Message('note_on', note=65, velocity=90),mido.Message('note_off', note=65,time=480)]))
+    path=tmp_path/'voice.mid'
+    midi.save(path)
+    song=load_song(path)
+    result=export_song(path,tmp_path/'voice.sng',song=song,chart_vocals=True,track_id=0,silent=True)
+    assert result.note_count == 1

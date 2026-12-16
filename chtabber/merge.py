@@ -1,0 +1,130 @@
+from bisect import bisect_right
+from dataclasses import replace
+
+from .model import Note, Track, RESOLUTION
+from .guitar import _legato_runs, _monophonic_runs
+
+
+def merge_lead_rhythm(lead: Track, rhythm: Track, mode: str = "gaps",
+                      phrase_starts: list[int] | None = None) -> tuple[Track, int]:
+    """Choose phrase focus, fill lead rests, or explicitly layer both parts."""
+    if lead.id == rhythm.id:
+        raise ValueError("Choose different lead and rhythm tracks.")
+    if mode not in {"blend", "gaps", "layer"}:
+        raise ValueError("Merge style must be blend, gaps, or layer.")
+    if mode == "blend":
+        return _focus_parts(lead, rhythm, phrase_starts)
+    if mode == "layer":
+        notes = [replace(n, priority=1) for n in lead.notes] + [replace(n, priority=0) for n in rhythm.notes]
+        return Track(lead.id, f"{lead.name} + {rhythm.name}", sorted(notes, key=lambda n: (n.tick, n.pitch))), len(rhythm.notes)
+    occupied = []
+    for note in sorted(lead.notes, key=lambda n: n.tick):
+        end = note.tick + max(1, note.duration)
+        if occupied and note.tick <= occupied[-1][1]:
+            occupied[-1] = (occupied[-1][0], max(end, occupied[-1][1]))
+        else:
+            occupied.append((note.tick, end))
+    starts = [start for start, _ in occupied]
+    rhythm_ticks = sorted({note.tick for note in rhythm.notes})
+    added = []
+    for note in rhythm.notes:
+        index = bisect_right(starts, note.tick) - 1
+        if index >= 0 and note.tick < occupied[index][1]:
+            continue
+        next_start = starts[index + 1] if index + 1 < len(starts) else None
+        duration = note.duration if next_start is None else min(note.duration, next_start - note.tick)
+        if duration > 0:
+            hopo = note.hopo
+            previous_index = bisect_right(rhythm_ticks, note.tick - 1) - 1
+            gap_start = occupied[index][1] if index >= 0 else 0
+            if hopo and (previous_index < 0 or rhythm_ticks[previous_index] < gap_start):
+                hopo = False  # Its hammer origin was hidden behind the lead.
+            added.append(replace(note, duration=duration, hopo=hopo))
+    return Track(lead.id, f"{lead.name} + {rhythm.name}", sorted(lead.notes + added, key=lambda n: (n.tick, n.pitch))), len(added)
+
+
+def _slice(track, start, end):
+    notes = []
+    for note in track.notes:
+        finish = min(end, note.tick + note.duration)
+        begin = max(start, note.tick)
+        if finish > begin:
+            notes.append(replace(note, tick=begin, duration=finish - begin,
+                                 hopo=False if begin != note.tick else note.hopo))
+    return Track(track.id, track.name, notes)
+
+
+def _profile(track):
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for note in track.notes:
+        groups[note.tick].append(note)
+    active, polyphonic, signatures = [], 0, []
+    for tick, notes in sorted(groups.items()):
+        active = [note for note in active if note.tick + note.duration > tick] + notes
+        polyphonic += len({note.pitch for note in active}) > 1
+        signatures.append(tuple(sorted({note.pitch for note in notes})))
+    count = len(signatures)
+    movement = sum(a != b for a, b in zip(signatures, signatures[1:])) / max(1, count - 1)
+    pitches = {note.pitch for note in track.notes}
+    motif = max((sum(signatures[i] == signatures[i - period] for i in range(period, count)) / (count - period)
+                 for period in range(2, min(16, count // 3) + 1)), default=0)
+    narrow_repeat = bool(pitches) and len(pitches) <= 4 and max(pitches) - min(pitches) <= 7 and motif >= 0.75
+    return polyphonic / max(1, count), movement, narrow_repeat
+
+
+def _focus_parts(lead, rhythm, phrase_starts):
+    """Choose a real instrumental part per phrase, never sum unrelated melodies.
+
+    A repetitive background lead can give way to a more voiced rhythm riff.
+    Authored lead chords and technical gestures keep priority. True chords and
+    tied dyads come from the chosen part; the other part fills only its rests.
+    """
+    all_notes = lead.notes + rhythm.notes
+    if not all_notes:
+        return Track(lead.id, f"{lead.name} + {rhythm.name}"), 0
+    end = max(note.tick + note.duration for note in all_notes)
+    origin = phrase_starts[0] if phrase_starts else min(note.tick for note in all_notes)
+    boundaries = sorted(set([origin, end] + ([tick for tick in phrase_starts if origin < tick < end] if phrase_starts else
+                                             list(range(origin, end, RESOLUTION * 16)))))
+    technical = [(run[0].tick, run[-1].tick + run[-1].duration) for run in _legato_runs(lead)]
+    technical += [(run[0].tick, run[-1].tick + run[-1].duration) for run in _monophonic_runs(lead)
+                  if len(run) >= 16 and sum(n.pitch for n in run) / len(run) >= 67 and len({n.pitch for n in run}) >= 6]
+    segments = []
+    for start, finish in zip(boundaries, boundaries[1:]):
+        primary, backing = _slice(lead, start, finish), _slice(rhythm, start, finish)
+        chosen = "lead"
+        if not primary.notes:
+            chosen = "rhythm"
+        elif backing.notes:
+            lead_poly, movement, repeated = _profile(primary)
+            backing_poly, _, _ = _profile(backing)
+            protected = any(note.hopo or note.tap for note in primary.notes) or any(a < finish and b > start for a, b in technical)
+            # A high melodic line remains foreground even when repeated picked
+            # notes lower its change ratio and it has no legato annotations.
+            lead_pitches = {note.pitch for note in primary.notes}
+            mean_lead = sum(note.pitch for note in primary.notes) / len(primary.notes)
+            mean_backing = sum(note.pitch for note in backing.notes) / len(backing.notes)
+            melodic_lead = (lead_poly < 0.15 and len(primary.notes) >= 8 and len(lead_pitches) >= 3
+                            and max(lead_pitches) - min(lead_pitches) >= 3
+                            and mean_lead >= 67 and mean_lead - mean_backing >= 12)
+            protected = protected or melodic_lead
+            if not protected and lead_poly < 0.15 and backing_poly > lead_poly + 0.1 and (movement <= 0.55 or repeated):
+                chosen = "rhythm"
+        if segments and segments[-1][2] == chosen:
+            segments[-1] = (segments[-1][0], finish, chosen)
+        else:
+            segments.append((start, finish, chosen))
+    result, rhythm_count = [], 0
+    for start, finish, chosen in segments:
+        primary, backing = _slice(lead, start, finish), _slice(rhythm, start, finish)
+        if chosen == "lead":
+            focused = Track(primary.id, primary.name, [replace(n, priority=1) for n in primary.notes])
+            merged, added = merge_lead_rhythm(focused, backing, "gaps")
+            rhythm_count += added
+        else:
+            focused = Track(backing.id, backing.name, [replace(n, priority=1) for n in backing.notes])
+            merged, _ = merge_lead_rhythm(focused, primary, "gaps")
+            rhythm_count += len(backing.notes)
+        result.extend(merged.notes)
+    return Track(lead.id, f"{lead.name} + {rhythm.name}", sorted(result, key=lambda n: (n.tick, n.pitch))), rhythm_count

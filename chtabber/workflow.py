@@ -1,0 +1,128 @@
+"""Shared online export orchestration for the desktop and command line."""
+from pathlib import Path
+import math
+
+from .audio import download_mp3, youtube_id
+from .converter import convert
+from .songsterr import SongsterrInfo, sync_to_video
+from .metadata import lookup_metadata, retrieve_art
+from .guitar import parse_technique_ranges
+from .lead_in import validate_lead_in
+from .lyrics import fetch_synced_lyrics, lrc_to_song, validate_lyric_offset
+from .difficulty import validate_rating
+from .output import output_path, deliver_package
+from .arrangement import resolve_profile
+
+
+def export_song(source, output, *, song, info: SongsterrInfo | None = None,
+                youtube_url: str = "", use_sync: bool = True, cache: Path | None = None,
+                progress=None, auto_metadata: bool = False, auto_lyrics: bool = False,
+                sng_directory: Path | str | None = None, **kwargs):
+    output = Path(output)
+    if sng_directory:
+        sng_directory = Path(sng_directory).expanduser()
+        if sng_directory.exists() and not sng_directory.is_dir():
+            raise ValueError('Export .sng to must be a folder path.')
+    output = output_path(output, auto_version=kwargs.get('auto_version', False), overwrite=kwargs.get('overwrite', False),
+                         extra_directory=sng_directory)
+    if sng_directory and not kwargs.get('overwrite'):
+        destination = sng_directory / output.name
+        if destination.exists() and destination.resolve() != output.resolve():
+            raise ValueError(f'Export destination already exists: {destination}')
+    kwargs['auto_version'] = False  # Select once, before downloads.
+    # Check settings before starting a potentially large download.
+    if output.suffix.lower() != ".sng":
+        raise ValueError("Output filename must end with .sng.")
+    if kwargs.get("audio") and youtube_url and not kwargs.get("silent"):
+        raise ValueError("Choose local backing audio or a YouTube recording, not both.")
+    if not math.isfinite(kwargs.get("sustain_beats", 0.5)) or kwargs.get("sustain_beats", 0.5) < 0:
+        raise ValueError("Sustain threshold must be a finite, nonnegative number.")
+    if kwargs.get("max_chord", 3) not in range(1, 6):
+        raise ValueError("Maximum chord size must be between 1 and 5.")
+    gap = kwargs.get("sustain_gap_beats", 0.25)
+    if not math.isfinite(gap) or gap < 0:
+        raise ValueError("Sustain gap must be a finite, nonnegative number.")
+    offset = kwargs.get("chart_offset_ms", 0)
+    if kwargs.get("hopo_mode", "guitar") not in {"guitar", "source", "auto", "strum"}:
+        raise ValueError("HOPO mode must be guitar, source, auto, or strum.")
+    parse_technique_ranges(kwargs.get("technique_ranges", ""))
+    validate_lead_in(kwargs.get("lead_in_seconds", 3.0))
+    validate_rating(kwargs.get("difficulty_rating"))
+    resolve_profile(kwargs.get('chart_profile', 'auto'), kwargs.get('genre', ''))
+    if kwargs.get('chart_vocals'):
+        vocal_id = kwargs.get('vocal_track_id')
+        if not any(t.notes and (vocal_id is None or t.id == vocal_id) for t in song.vocal_tracks):
+            raise ValueError('No pitched vocal melody is available for the selected vocal track. Choose a GP/MIDI/tab containing vocal notes; lyrics alone cannot provide pitches.')
+    validate_lyric_offset(kwargs.get("lyric_offset_ms", 0))
+    if kwargs.get("merge_mode", "blend") not in {"blend", "gaps", "layer"}:
+        raise ValueError("Merge style must be blend, gaps, or layer.")
+    if not isinstance(offset, int) or abs(offset) > 60_000:
+        raise ValueError("Chart offset must be whole milliseconds between -60000 and 60000.")
+    playable = [track for track in song.tracks if track.notes and not track.percussion]
+    if not playable and kwargs.get('chart_vocals') and song.vocal_tracks:
+        from .model import Track
+        playable = [Track(0, 'Instrumental fallback (empty)')]
+    ids = {track.id for track in playable}
+    for key in ("track_id", "rhythm_track_id"):
+        if kwargs.get(key) is not None and kwargs[key] not in ids:
+            raise ValueError(f"Track {kwargs[key]} is empty, percussion, or does not exist.")
+    if kwargs.get("rhythm_track_id") is not None:
+        primary = kwargs.get("track_id") or song.preferred_track_id or next((t.id for t in playable if any(s in t.name.lower() for s in ("guitar", "lead"))),
+                                                 playable[0].id if playable else None)
+        if primary == kwargs["rhythm_track_id"]:
+            raise ValueError("Choose different lead and rhythm tracks.")
+    warnings = []
+    if auto_metadata:
+        if progress:
+            progress("Looking up album artwork, release year, and genre…")
+        try:
+            details = lookup_metadata(kwargs.get("artist") or song.artist, kwargs.get("title") or song.title)
+            if details.warning:
+                warnings.append(details.warning)
+            for key in ("album", "year", "genre"):
+                if not kwargs.get(key):
+                    kwargs[key] = getattr(details, key)
+            if not kwargs.get("cover_art"):
+                try:
+                    kwargs["cover_art"] = retrieve_art(details, Path.cwd() / ".chtabber-cache" / "artwork")
+                except ValueError as exc:
+                    warnings.append(f"Album tags found, but cover retrieval failed: {exc}")
+            warnings.append(f"Album metadata from {details.source}: {details.album}. {details.source_url}")
+        except ValueError as exc:
+            warnings.append(f"Album lookup unavailable: {exc}")
+    if youtube_url and not kwargs.get("silent"):
+        video_id = youtube_id(youtube_url)
+        if use_sync and info:
+            video = next((v for v in info.videos if v.id == video_id and v.points), None)
+            if video:
+                song = sync_to_video(song, video)
+            else:
+                warnings.append("No Songsterr sync points for this recording. Align the retrieved audio manually.")
+        kwargs["audio"] = download_mp3(youtube_url, cache or Path.cwd() / ".chtabber-cache" / "audio", progress)
+        warnings.append(f"Backing MP3 retrieved from https://www.youtube.com/watch?v={video_id}.")
+    if auto_lyrics and kwargs.get("lyrics_enabled", True) and not kwargs.get("lyrics_file") and not song.lyrics:
+        if progress:
+            progress("Looking for synchronized lyrics…")
+        try:
+            duration = None
+            if kwargs.get("audio"):
+                try:
+                    from mutagen import File
+                    media = File(str(kwargs["audio"]))
+                    duration = media.info.length if media else None
+                except (OSError, ValueError):
+                    pass
+            lines, source = fetch_synced_lyrics(kwargs.get("artist") or song.artist,
+                                                kwargs.get("title") or song.title, kwargs.get("album") or "", duration)
+            song = lrc_to_song(song, lines)
+            warnings.append(f"Retrieved synchronized lyrics from {source}; review recording-version alignment.")
+        except ValueError as exc:
+            warnings.append(f"Lyrics unavailable: {exc}")
+    if progress:
+        progress("Mapping notes and packaging the chart + audio…")
+    result = convert(source, output, song=song, **kwargs)
+    if sng_directory:
+        result.package = deliver_package(result.package, sng_directory, overwrite=kwargs.get('overwrite', False))
+        warnings.append(f'Exported .sng to {result.package.parent}. Editable files remain in {result.chart_folder}.')
+    result.warnings.extend(warnings)
+    return result
