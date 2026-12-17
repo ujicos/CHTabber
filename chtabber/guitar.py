@@ -10,6 +10,7 @@ import copy
 import re
 
 from .model import RESOLUTION, Song, Track
+from .repeats import reuse_inferred_techniques
 
 
 def sounding_pitch(tuning: int, fret: int, natural_harmonic=False) -> int:
@@ -246,6 +247,7 @@ def _consistent_motif_hopos(track, technical=False):
 def analyze_guitar(song: Song, track: Track, *, infer_techniques=True, infer_sections=True,
                    technique_ranges: str = "", chart_offset_ms=0, profile='guitar'):
     song, track = copy.deepcopy(song), copy.deepcopy(track)
+    original_track = copy.deepcopy(track)
     original_markers = set(song.markers)
     bars = _bar_ticks(song, track)
     if not song.measure_ticks:
@@ -286,6 +288,10 @@ def analyze_guitar(song: Song, track: Track, *, infer_techniques=True, infer_sec
             song.warnings.append('Technical profile uses tap notes for qualifying continuous lead figures as a gameplay choice; this does not assert two-handed tapping in the recording.')
     if infer_techniques and profile in {'guitar', 'technical'}:
         inferred += _consistent_motif_hopos(track, technical=profile == 'technical')
+    if infer_techniques:
+        reused = reuse_inferred_techniques(original_track, track, bars[::2])
+        if reused:
+            song.warnings.append(f'Reused repeated-passage technique patterns for {reused} notes; source variations and manual overrides are preserved.')
     overrides = parse_technique_ranges(technique_ranges)
     overridden = 0
     for note in track.notes:

@@ -25,6 +25,10 @@ CHTabber provides a Windows desktop app and a command-line interface. It creates
 
 Features include lead/rhythm merging, genre profiles, optional vocal-melody charting, HOPO/tap interpretation, practice sections, solo ranges, sustain gaps, start padding, silent-tail trimming, optional bundled music videos, and an editable 0–6 guitar intensity estimate.
 
+Exact repeated passages reuse a common Expert fret pattern and inferred technique choices. Changed pitches, rhythms, and explicit source techniques remain separate; each occurrence keeps its own timing and sustain spacing.
+
+Beat lines follow the source BPM/meter by default; notes can correctly fall between them. The optional **Compact doubles for lower-octave repeats** setting (`--octave-doubles`) authors adjacent two-fret shapes for matching melodies repeated an octave or two lower. This is a gameplay arrangement choice, not a claim that extra voices exist in the source tab.
+
 ## Quick start (Windows)
 
 Install these prerequisites first:
@@ -151,7 +155,7 @@ Useful options:
 | `--difficulty-rating 4` | Set guitar intensity manually |
 | `--expert-only` | Skip generated lower difficulties |
 | `--overwrite` | Replace the exact output filename instead of versioning it |
-| `--normal-beat-lines` | Keep the original beat-line density |
+| `--normal-beat-lines` | Keep source BPM/meter and normal beat lines (default); notes may fall between lines |
 | `--no-trim-silence` | Preserve the original audio ending |
 | `--music-video "https://www.youtube.com/watch?v=VIDEO_ID"` | Bundle a selected YouTube video without changing the backing audio |
 | `--music-video-file "C:\Music\video.mp4"` | Convert and bundle a local video |

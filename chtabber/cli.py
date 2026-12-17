@@ -39,7 +39,11 @@ def main(argv=None):
     export.add_argument('--chart-vocals', action='store_true', help='Chart a pitched vocal melody, keeping breathing pauses empty and using lead in long gaps')
     export.add_argument('--vocal-track', type=int, help='Vocal melody track ID')
     export.add_argument('--no-trim-silence', action='store_true', help='Preserve long silent audio tails')
-    export.add_argument('--normal-beat-lines', dest='dense_beat_lines', action='store_false', help='Keep the original beat-line density instead of the denser timing-preserving grid')
+    grid = export.add_mutually_exclusive_group()
+    grid.add_argument('--normal-beat-lines', dest='dense_beat_lines', action='store_false', help='Keep the source BPM and meter (default)')
+    grid.add_argument('--dense-beat-lines', dest='dense_beat_lines', action='store_true', help='Optional presentation grid with extra subdivision lines')
+    export.set_defaults(dense_beat_lines=False)
+    export.add_argument('--octave-doubles',action='store_true',help='Author compact doubles for matching lower-octave melody repeats (optional gameplay choice)')
     video=export.add_mutually_exclusive_group()
     video.add_argument('--music-video',metavar='URL',help='Bundle this YouTube music video as video.webm, separately from backing audio')
     video.add_argument('--music-video-file',type=Path,help='Bundle a local music video after VP8 WebM conversion')
@@ -111,6 +115,7 @@ def main(argv=None):
                                  chart_profile=args.chart_profile, chart_vocals=args.chart_vocals,
                                  vocal_track_id=args.vocal_track, trim_silence=not args.no_trim_silence,
                                  dense_beat_lines=args.dense_beat_lines,
+                                 octave_doubles=args.octave_doubles,
                                  bundle_video=bool(args.bundle_video or args.music_video or args.music_video_file),
                                  video_url=args.music_video or '',video_file=args.music_video_file,video_offset_ms=args.video_offset_ms,
                                  generate_difficulties=not args.expert_only, difficulty_rating=args.difficulty_rating,

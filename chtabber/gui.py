@@ -55,7 +55,8 @@ class App:
         self.chart_profile = tk.StringVar(value='Automatic')
         self.chart_vocals = tk.BooleanVar(value=False)
         self.trim_silence = tk.BooleanVar(value=True)
-        self.dense_beat_lines = tk.BooleanVar(value=True)
+        self.dense_beat_lines = tk.BooleanVar(value=False)
+        self.octave_doubles = tk.BooleanVar(value=False)
         self.generate_difficulties = tk.BooleanVar(value=True)
         self.difficulty_rating = tk.StringVar(value="Automatic")
         self.silent = tk.BooleanVar(value=False)
@@ -153,6 +154,9 @@ class App:
         grid = ttk.Checkbutton(arrangement_page, text='Denser beat lines (keep note timing)', variable=self.dense_beat_lines)
         grid.grid(row=6,column=0,columnspan=3,sticky='w',pady=8)
         self.controls.append((grid,'normal'))
+        doubles = ttk.Checkbutton(arrangement_page, text='Compact doubles for lower-octave repeats (gameplay choice)', variable=self.octave_doubles)
+        doubles.grid(row=7,column=0,columnspan=3,sticky='w',pady=8)
+        self.controls.append((doubles,'normal'))
         for page in (song_page, audio_page, metadata_page, guitar_page, lyrics_page, difficulty_page):
             page.columnconfigure(1, weight=1)
         reduction = ttk.Checkbutton(difficulty_page, text="Generate Easy, Medium, and Hard from Expert", variable=self.generate_difficulties)
@@ -638,6 +642,7 @@ class App:
                                           if self.chart_vocals.get() and self.vocal_choices.current() >= 0 else None),
                           trim_silence=self.trim_silence.get(),
                           dense_beat_lines=self.dense_beat_lines.get(),
+                          octave_doubles=self.octave_doubles.get(),
                           generate_difficulties=self.generate_difficulties.get(),
                           difficulty_rating=None if self.difficulty_rating.get() == "Automatic" else int(self.difficulty_rating.get()),
                           lyrics_enabled=self.lyrics_enabled.get(), auto_lyrics=self.auto_lyrics.get(),

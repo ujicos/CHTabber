@@ -4,6 +4,48 @@ import re
 from dataclasses import replace
 
 from .model import Track
+from .model import Note
+
+
+def double_lower_octave_repeats(track):
+    """Optional gameplay voicing for a melody repeated in a lower octave.
+
+    This authors compact two-gem chords; it does not assert that the score
+    contains a second physical guitar voice. At least six matching attacks,
+    rhythm and durations must establish the octave-transposed repetition.
+    """
+    groups = {}
+    for note in track.notes:
+        groups.setdefault(note.tick,[]).append(note)
+    events = sorted(groups.items())
+    families = {}
+    for index in range(len(events)-5):
+        window = events[index:index+6]
+        if any(len(chord)!=1 or chord[0].open or chord[0].palm_muted for tick,chord in window):
+            continue
+        notes = [chord[0] for tick,chord in window]
+        if len({n.pitch for n in notes})<3:
+            continue
+        gaps = tuple(b.tick-a.tick for a,b in zip(notes,notes[1:]))
+        if max(gaps)>960 or any(a.tick+a.duration < b.tick for a,b in zip(notes,notes[1:])):
+            continue
+        key = tuple(n.pitch-notes[0].pitch for n in notes),gaps,tuple(n.duration for n in notes)
+        families.setdefault(key,[]).append(notes)
+    doubled = set()
+    for occurrences in families.values():
+        for notes in occurrences:
+            if min(n.pitch for n in notes)<48:
+                continue
+            if any(high[0].pitch-notes[0].pitch in (12,24) and max(n.pitch for n in high)>=72
+                   for high in occurrences):
+                doubled.update(n.tick for n in notes)
+    if not doubled:
+        return track,0
+    result = copy.deepcopy(track)
+    result.notes += [Note(n.tick,n.duration,n.pitch-12,hopo=False,priority=n.priority)
+                     for n in track.notes if n.tick in doubled]
+    result.notes.sort(key=lambda n:(n.tick,n.pitch))
+    return result,len(doubled)
 
 PROFILES = {'auto', 'guitar', 'technical', 'electronic', 'pop'}
 

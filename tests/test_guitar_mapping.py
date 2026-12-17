@@ -102,6 +102,97 @@ def test_different_chord_families_can_follow_each_other_without_empty_paths():
     assert all(a != b for a, b in zip(shapes, shapes[1:]))
 
 
+def test_octave_dyad_is_compact_even_with_high_lead_notes():
+    track = Track(1, 'Wide voicing', [Note(0, 240, 80), Note(240, 240, 75),
+                                     Note(480, 240, 53), Note(480, 240, 65),
+                                     Note(720, 240, 70)])
+    mapped = map_notes(track)
+    chord = [lane for tick, lane, _ in mapped if tick == 480]
+    assert len(chord) == 2 and chord[1] - chord[0] == 1
+    assert {tick for tick, _, _ in mapped} == {0, 240, 480, 720}
+
+
+def test_close_dissonant_dyad_is_not_forced_into_an_octave_grip():
+    from chtabber.chart import _phrase_lanes
+    lanes = _phrase_lanes([(0, {60: 240, 61: 240}), (240, {60: 240, 67: 240})])
+    assert lanes[0][1] - lanes[0][0] < 3
+
+
+def test_low_pedal_does_not_hide_a_semitone_change_in_the_upper_riff():
+    pitches = [41,41,55,41,55,41,56,41,56,41,56,41,60,58,60,58,56,51]
+    track = Track(1,'Pedal riff',[Note(i*240,240,p) for i,p in enumerate(pitches)])
+    mapped = map_notes(track,phrase_starts=[0,7680])
+    colors = {tick:lane for tick,lane,d in mapped}
+    assert colors[2*240] == colors[4*240] == 2
+    assert colors[6*240] == colors[8*240] == colors[10*240] == 3
+    assert colors[12*240] == 4
+
+
+def test_rising_octave_riff_reserves_headroom_across_phrase_boundaries():
+    roots = [53,55,55,56,56,58]
+    track = Track(1,'Octave rise',[Note(i*480,480,root+interval)
+                                 for i,root in enumerate(roots) for interval in (0,12)])
+    mapped = map_notes(track,phrase_starts=[0,1440,2880])
+    shapes = [tuple(lane for tick,lane,d in mapped if tick==i*480) for i in range(len(roots))]
+    assert shapes == [(0,1),(1,2),(1,2),(2,3),(2,3),(3,4)]
+
+
+def test_lower_octave_doubles_are_optional_and_keep_source_unchanged():
+    from chtabber.arrangement import double_lower_octave_repeats
+    from copy import deepcopy
+    pitches = [80,79,75]*4+[56,55,51]*4
+    track = Track(1,'Octave repeat',[Note(i*480,480,p) for i,p in enumerate(pitches)])
+    original = deepcopy(track)
+    doubled,count = double_lower_octave_repeats(track)
+    assert count == 12 and track == original
+    assert len(doubled.notes) == len(track.notes)+12
+    mapped = map_notes(doubled,phrase_starts=[0,3840,7680,11520])
+    for tick in range(12*480,24*480,480):
+        shape = [lane for t,lane,d in mapped if t==tick]
+        assert len(shape)==2 and shape[1]-shape[0]==1
+
+
+def test_octave_doubles_ignore_an_unrelated_or_changed_rhythm():
+    from chtabber.arrangement import double_lower_octave_repeats
+    track = Track(1,'Different rhythms',[Note(i*480,480,p) for i,p in enumerate([80,79,75]*2)]
+                  +[Note(4000+i*240,240,p) for i,p in enumerate([56,55,51]*2)])
+    result,count = double_lower_octave_repeats(track)
+    assert count == 0 and result == track
+
+
+def test_converter_preserves_normal_bpm_and_authored_octave_lead_over_open_rhythm(tmp_path):
+    from chtabber.converter import convert
+    from test_conversion import read_sng
+    pitches = [80,79,75]*4+[56,55,51]*4
+    lead = Track(1,'Lead',[Note(i*480,480,p) for i,p in enumerate(pitches)])
+    rhythm = Track(2,'Rhythm',[Note(i*480,480,p,open=True) for i in range(24) for p in (37,44,49)])
+    song = Song('Octave lead',tracks=[lead,rhythm],tempos={0:500000},end_tick=11520,
+                measure_ticks=list(range(0,11521,1920)))
+    result = convert('virtual.mid',tmp_path/'octaves.sng',song=song,track_id=1,rhythm_track_id=2,
+                     octave_doubles=True,silent=True,lead_in_seconds=0)
+    metadata,files = read_sng(result.package)
+    chart = files['notes.chart'].decode()
+    expert = chart.split('[ExpertSingle]')[1]
+    assert '  5760 = N 3 ' in expert and '  5760 = N 4 ' in expert
+    assert '  5760 = N 7 ' not in expert
+    assert '  0 = B 120000' in chart
+    assert 'chtabber_grid_tempo_multiplier' not in metadata
+
+
+def test_cli_normal_grid_is_default_and_dense_grid_requires_opt_in(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from chtabber import cli
+    options = []
+    monkeypatch.setattr(cli,'load_song',lambda path:Song('CLI'))
+    def capture(source,output,**kwargs):
+        options.append(kwargs)
+        return SimpleNamespace(package=output,chart_folder=tmp_path,note_count=0,warnings=[])
+    monkeypatch.setattr(cli,'export_song',capture)
+    for extra in ([],['--dense-beat-lines']):
+        cli.main(['convert','virtual.mid','-o',str(tmp_path/'out.sng'),'--silent',*extra])
+    assert not options[0]['dense_beat_lines'] and options[1]['dense_beat_lines']
+
+
 def test_close_chord_tones_stay_separate_in_wide_range_song():
     notes = [Note(index * 240, 200, 30 + index * 3) for index in range(16)]
     notes += [Note(3840, 480, pitch) for pitch in (50, 51)]
@@ -197,3 +288,75 @@ const score=a.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(fs.readFile
 fs.writeFileSync(process.argv[2],new a.exporter.Gp7Exporter().export(score));"""
     subprocess.run(["node", "-e", script, str(source), str(modern)], check=True, capture_output=True)
     assert [note.hopo for note in load_song(modern).tracks[0].notes] == [False, True, False, False]
+
+
+from copy import deepcopy
+
+from chtabber.chart import map_notes
+from chtabber.model import Note, Track
+from chtabber.repeats import repeated_passages, reuse_inferred_techniques
+from chtabber.merge import merge_lead_rhythm
+
+
+def test_identical_passage_reuses_colors_despite_different_surrounding_leads():
+    before = [55,59,64,61,56,64,56,64]
+    motif = [61,55,58,59,65,62,55,59]
+    between = [65,66,58,63,64,60,57,63]
+    track = Track(1,'Repeated lead',[Note(i*480,480,p) for i,p in enumerate(before+motif+between+motif)])
+    original = deepcopy(track)
+    mapped = map_notes(track,phrase_starts=[0,3840,7680,11520])
+    first = [(t-3840,l,d) for t,l,d in mapped if 3840 <= t < 7680]
+    second = [(t-11520,l,d) for t,l,d in mapped if t >= 11520]
+    assert [(t,l) for t,l,d in first] == [(t,l) for t,l,d in second]
+    # A repeat at the song ending can ring longer than one followed by a new
+    # attack. Copy colors, then clip each tail in its actual local context.
+    assert first[:-1] == second[:-1]
+    assert {t for t,l,d in mapped} == {n.tick for n in track.notes}
+    assert track == original
+
+
+def test_repeat_matching_preserves_pitch_rhythm_open_and_duration_variations():
+    notes = [Note(start+i*480,480,60+i) for start in (0,3840) for i in range(8)]
+    assert len(repeated_passages(Track(1,'Repeat',notes),[0,3840,7680])) == 1
+    for field,value in [('pitch',80),('tick',4000),('duration',240),('open',True)]:
+        altered = deepcopy(notes)
+        setattr(altered[8],field,value)
+        assert not repeated_passages(Track(1,'Variation',altered),[0,3840,7680])
+
+
+def test_inferred_repeat_techniques_are_copied_as_a_complete_pattern():
+    source = Track(1,'Lead',[Note(start+i*240,240,60+i,hopo=False)
+                            for start in (0,3840,7680) for i in range(8)])
+    interpreted = deepcopy(source)
+    interpreted.notes[2].hopo = interpreted.notes[10].hopo = True
+    interpreted.notes[18].tap = True
+    assert reuse_inferred_techniques(source,interpreted,[0,3840,7680,11520])
+    for i in range(8):
+        assert len({(interpreted.notes[offset+i].tap,interpreted.notes[offset+i].hopo)
+                    for offset in (0,8,16)}) == 1
+    assert interpreted.notes[2].hopo and not interpreted.notes[18].tap
+
+
+def test_explicit_technique_variation_prevents_copying_and_short_notes_stay_short():
+    source = Track(1,'Lead',[Note(start+i*480,480,60+i,hopo=False)
+                            for start in (0,3840) for i in range(8)])
+    source.notes[10].tap = True
+    interpreted = deepcopy(source)
+    assert reuse_inferred_techniques(source,interpreted,[0,3840,7680]) == 0
+    assert not interpreted.notes[2].tap and interpreted.notes[10].tap
+    mapped = map_notes(source,phrase_starts=[0,3840,7680])
+    assert all(t+d < following for t,l,d in mapped for following in [min((u for u,k,s in mapped if u>t),default=t+d+1)])
+
+
+def test_matching_lead_and_rhythm_repeat_keeps_the_same_foreground_part():
+    motif = [60,60,60,62,62,62,64,64]
+    patterns = [[70,72,74,72]*2,motif,[70,72,74,72]*2,[50]*8,motif,[50]*8]
+    lead = Track(1,'Lead',[Note(section*3840+i*480,480,p)
+                           for section,pattern in enumerate(patterns) for i,p in enumerate(pattern)])
+    rhythm = Track(2,'Rhythm',[Note(section*3840+i*480,480,p)
+                              for section in range(6) for i in range(8) for p in (36,43,48)])
+    merged,_ = merge_lead_rhythm(lead,rhythm,'blend',[i*3840 for i in range(7)])
+    def phrase(start):
+        return [(n.tick-start,n.pitch) for n in merged.notes if start <= n.tick < start+3840]
+    assert phrase(3840) == phrase(15360)
+    assert {pitch for tick,pitch in phrase(3840)} == {60,62,64}

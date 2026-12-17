@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from .model import RESOLUTION
+from .repeats import repeated_passages
 
 
 def _minimum_resets(track, mapped):
@@ -34,7 +35,7 @@ def _minimum_resets(track, mapped):
     return required + (min(costs.values()) if costs else 0)
 
 
-def audit_mapping(track, mapped):
+def audit_mapping(track, mapped, phrase_starts=None):
     source, output = defaultdict(list), defaultdict(list)
     for note in track.notes:
         source[note.tick].append(note)
@@ -73,6 +74,11 @@ def audit_mapping(track, mapped):
         contexts[tuple(n.pitch for n in notes), gaps].append((center.tick, mode))
     mismatches = [notes for notes in contexts.values() if len(notes) >= 2 and len({mode for _, mode in notes}) > 1]
     required = _minimum_resets(track, mapped)
+    repeats = repeated_passages(track, phrase_starts)
+    repeat_mismatches = [family for family in repeats
+                         if len({tuple(tuple(output[tick]) for tick in occurrence)
+                                 for occurrence in family}) > 1]
     return {'pitch_reversals': reversals, 'required_position_resets': required,
             'avoidable_pitch_reversals': max(0, len(reversals)-required),
-            'repeated_pitch_switches': repeated, 'technique_mismatches': mismatches}
+            'repeated_pitch_switches': repeated, 'technique_mismatches': mismatches,
+            'repeated_passage_families': len(repeats), 'repeated_passage_mismatches': repeat_mismatches}

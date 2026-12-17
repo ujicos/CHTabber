@@ -8,6 +8,7 @@ import re
 
 from . import __version__
 from .model import RESOLUTION, Song, Track
+from .repeats import reuse_fret_patterns, repeated_passages
 
 
 def text_value(value: str) -> str:
@@ -68,7 +69,56 @@ def _melody_anchors(events):
     return anchors
 
 
-def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=None):
+def _octave_anchors(events):
+    """Give moving octave lines adjacent grips with room for their next peak."""
+    anchors,run = {},[]
+    def finish():
+        roots = sorted({min(source) for tick,source in run})
+        if 1 < len(roots) <= 4:
+            positions = {pitch:round(i*3/(len(roots)-1)) for i,pitch in enumerate(roots)}
+            for tick,source in run:
+                lane = positions[min(source)]
+                anchors[tick] = (lane,lane+1)
+    for tick,source in events:
+        pitches = tuple(source)
+        octave = len(pitches)==2 and None not in pitches and pitches[1]-pitches[0] in (12,24)
+        if not octave or (run and tick > run[-1][0]+max(run[-1][1].values())+RESOLUTION//2):
+            finish()
+            run=[]
+        if octave:
+            run.append((tick,source))
+    finish()
+    return anchors
+
+
+def _pedal_anchors(events):
+    """Keep audible upper-note changes visible across repeated low pedals."""
+    anchors = {}
+    candidates = defaultdict(list)
+    for i in range(1,len(events)-1):
+        left,middle,right = events[i-1:i+2]
+        if any(len(source)!=1 for tick,source in (left,middle,right)):
+            continue
+        low,high,next_low = (next(iter(source)) for tick,source in (left,middle,right))
+        if low != next_low or high is None or (low is not None and high-low < 12):
+            continue
+        if max(middle[0]-left[0],right[0]-middle[0]) > RESOLUTION:
+            continue
+        candidates[low].append((left[0],middle[0],right[0],high))
+    for low,figures in candidates.items():
+        pitches = sorted({high for a,b,c,high in figures})
+        if len(figures)<3 or not 1 < len(pitches) <= 4:
+            continue
+        colors = ([2,3] if low is not None and len(pitches)==2 else
+                  [round(1+i*3/(len(pitches)-1)) for i in range(len(pitches))])
+        for a,b,c,high in figures:
+            anchors[b] = colors[pitches.index(high)]
+            if low is not None:
+                anchors[a] = anchors[c] = 0
+    return anchors
+
+
+def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=None, octave_anchors=None):
     """Fit local pitch contours to five frets, preserving every chord voice.
 
     Dynamic programming looks ahead across the phrase, so neighboring pitches
@@ -91,6 +141,12 @@ def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=No
         layer = {}
         for lanes in candidates:
             fit = 0 if lanes == (7,) else sum(2 * (lane - preferred[pitch]) ** 2 for pitch, lane in zip(current, lanes))
+            if len(current) == 2 and None not in current:
+                interval = current[1] - current[0]
+                if interval in (12,24):
+                    fit += 20 * (lanes[1]-lanes[0]-1)**2
+            if octave_anchors and tick in octave_anchors:
+                fit += sum(64*(lane-anchor)**2 for lane,anchor in zip(lanes,octave_anchors[tick]))
             if lanes == (0, 2, 4):
                 fit += 24  # Sparse three-finger spread is a special choice, not the default triad.
             if chord_anchors and current in chord_anchors:
@@ -130,7 +186,7 @@ def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=No
     return list(reversed(result))
 
 
-def _repair_melodic_contours(planned, signatures=None):
+def _repair_melodic_contours(planned, signatures=None, fixed_lanes=None):
     """Reconcile single-note motion across arbitrary mapping-window boundaries.
 
     Prefer the planned colors, but spend those colors before reversing a small
@@ -148,7 +204,8 @@ def _repair_melodic_contours(planned, signatures=None):
             _, notes, suggested = planned[index]
             pitch = next(iter(notes))
             layer = {}
-            for lane in range(5):
+            candidates = fixed_lanes.get(planned[index][0], range(5)) if fixed_lanes else range(5)
+            for lane in candidates:
                 fit = (lane-suggested[0]) ** 2
                 if not layers:
                     layer[lane] = (0, 0.0, fit), None
@@ -162,7 +219,12 @@ def _repair_melodic_contours(planned, signatures=None):
                     reset = bool(direction and motion*direction < 0)
                     candidate = (cost[0]+reset, cost[1]+(1/abs(direction) if reset else 0), cost[2]+fit)
                     choices.append((candidate, previous_lane))
-                layer[lane] = min(choices)
+                if choices:
+                    layer[lane] = min(choices)
+            if not layer:
+                # Conflicting fixed phrase boundaries may require a visible
+                # hand-position reset; never silently change the repeat.
+                return
             layers.append(layer)
             previous_pitch = pitch
         lane = min(layers[-1], key=lambda lane: layers[-1][lane][0])
@@ -234,8 +296,10 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
     planned = []
     anchors = _chord_anchors([event for events in phrases.values() for event in events])
     melody = _melody_anchors([event for events in phrases.values() for event in events])
+    octaves = _octave_anchors([event for events in phrases.values() for event in events])
     for events in phrases.values():
-        planned.extend((tick, source, lanes) for (tick, source), lanes in zip(events, _phrase_lanes(events, signatures, anchors, melody)))
+        local_melody = {**melody, **_pedal_anchors(events)}
+        planned.extend((tick, source, lanes) for (tick, source), lanes in zip(events, _phrase_lanes(events, signatures, anchors, local_melody, octaves)))
     planned = _repair_melodic_contours(planned, signatures)
     # A tied note may still be ringing when another string is attacked. Keep
     # that other pitch off its occupied lane, rather than flattening the dyad.
@@ -262,6 +326,29 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
             attack_pitches[tick, lane] = pitch
             active[lane] = (pitch, tick + length)
         previous_source, previous_lanes = signatures[tick], lanes
+    assigned = reuse_fret_patterns(track, assigned, phrase_starts)
+    # Adapt the connecting music to the reused patterns, rather than letting
+    # independent contour repair rewrite the repeats again.
+    repeated_ticks = {tick for family in repeated_passages(track, phrase_starts)
+                      for occurrence in family for tick in occurrence}
+    if repeated_ticks:
+        colors = defaultdict(list)
+        for tick, lane, _ in assigned:
+            colors[tick].append(lane)
+        fixed = {tick: tuple(colors[tick]) for tick in repeated_ticks if len(colors[tick]) == 1}
+        planned = _repair_melodic_contours([(tick, source, tuple(colors[tick])) for tick, source, _ in planned],
+                                           signatures, fixed)
+        assigned = [(tick, lane, length) for tick, source, lanes in planned
+                    for (pitch, length), lane in zip(source.items(), lanes)]
+    # Repeated colors may occupy different lanes now. Rebuild their pitch lookup
+    # before clipping each occurrence against its own following attacks.
+    source_by_tick = {tick: source for tick, source, _ in planned}
+    lanes_by_tick = defaultdict(list)
+    for tick, lane, _ in assigned:
+        lanes_by_tick[tick].append(lane)
+    for tick, lanes in lanes_by_tick.items():
+        for pitch, lane in zip(source_by_tick[tick], sorted(lanes)):
+            attack_pitches[tick,lane] = pitch
     # Release before every new attack. Source ties can ring on a real guitar,
     # but carrying them across other lanes creates unwanted extended sustains.
     result, following, following_pitch = [], {}, {}

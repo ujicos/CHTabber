@@ -90,7 +90,7 @@ def _focus_parts(lead, rhythm, phrase_starts):
     technical = [(run[0].tick, run[-1].tick + run[-1].duration) for run in _legato_runs(lead)]
     technical += [(run[0].tick, run[-1].tick + run[-1].duration) for run in _monophonic_runs(lead)
                   if len(run) >= 16 and sum(n.pitch for n in run) / len(run) >= 67 and len({n.pitch for n in run}) >= 6]
-    segments = []
+    decisions = []
     for segment_index, (start, finish) in enumerate(zip(boundaries, boundaries[1:])):
         primary, backing = _slice(lead, start, finish), _slice(rhythm, start, finish)
         chosen = "lead"
@@ -122,6 +122,24 @@ def _focus_parts(lead, rhythm, phrase_starts):
             protected = protected or melodic_lead or bridge
             if not protected and lead_poly < 0.15 and backing_poly > lead_poly + 0.1 and (movement <= 0.55 or repeated):
                 chosen = "rhythm"
+        decisions.append((start, finish, chosen))
+    # Matching pairs of source parts must not switch focus merely because one
+    # occurrence has different neighbors. Keep the lead if either occurrence
+    # established it as the foreground part.
+    families = {}
+    def fingerprint(track, start, finish):
+        return tuple(sorted(((n.tick-start,n.duration,n.pitch,n.open,n.hopo,n.tap,n.palm_muted)
+                             for n in track.notes if start <= n.tick < finish), key=repr))
+    for index,(start,finish,chosen) in enumerate(decisions):
+        key = (finish-start, fingerprint(lead,start,finish), fingerprint(rhythm,start,finish))
+        families.setdefault(key,[]).append(index)
+    for occurrences in families.values():
+        if len(occurrences) > 1 and any(decisions[i][2] == 'lead' for i in occurrences):
+            for i in occurrences:
+                start,finish,_ = decisions[i]
+                decisions[i] = start,finish,'lead'
+    segments = []
+    for start,finish,chosen in decisions:
         if segments and segments[-1][2] == chosen:
             segments[-1] = (segments[-1][0], finish, chosen)
         else:

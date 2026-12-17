@@ -18,7 +18,7 @@ from .lead_in import shift_chart, pad_audio, validate_lead_in
 from .lyrics import parse_lrc, lrc_to_song, adjust_score_lyrics, validate_lyric_offset
 from .difficulty import estimate_rating, generate_lower_difficulties, validate_rating
 from .output import output_path, publish_overwrite
-from .arrangement import resolve_profile, interpret_track, vocal_to_guitar
+from .arrangement import resolve_profile, interpret_track, vocal_to_guitar, double_lower_octave_repeats
 from .audio_tail import trailing_silence_cut, reconcile_chart_tail
 from .quality import audit_mapping
 from . import __version__
@@ -69,7 +69,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             auto_version: bool = False, overwrite: bool = False,
             chart_profile: str = 'auto', chart_vocals: bool = False, vocal_track_id: int | None = None,
             trim_silence: bool = False, tab_author: str | None = None, dense_beat_lines: bool = False,
-            music_video: Path | str | None = None, video_offset_ms: int = 0, video_source_url: str = '', progress=None) -> ConversionResult:
+            music_video: Path | str | None = None, video_offset_ms: int = 0, video_source_url: str = '',
+            octave_doubles: bool = False, progress=None) -> ConversionResult:
     input_path, output = Path(input_path), Path(output)
     output = output_path(output, auto_version=auto_version, overwrite=overwrite)
     folder = output.with_suffix("")
@@ -111,6 +112,11 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         track = next((t for t in candidates if t.id == track_id), None)
         if track is None:
             raise ValueError(f"Track {track_id} is empty, percussion, or does not exist. Use 'tracks' to list parts.")
+    doubled_count = 0
+    if octave_doubles:
+        # Establish the authored lead voicing before focus selection, so a
+        # lower-register melody does not get replaced with backing open chords.
+        track,doubled_count = double_lower_octave_repeats(track)
     merged_count = None
     if rhythm_track_id is not None:
         rhythm = next((t for t in candidates if t.id == rhythm_track_id), None)
@@ -141,7 +147,12 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if not notes:
         raise ValueError("The selected track has no convertible notes.")
     warnings = list(song.warnings)
-    quality = audit_mapping(track, notes)
+    if octave_doubles:
+        warnings.append(f'Optional lower-octave repeat voicing: {doubled_count} attacks authored as compact doubles. These are gameplay choices, not additional voices transcribed from the tab.')
+    quality = audit_mapping(track, notes, song.measure_ticks[::2] or None)
+    warnings.append(f'Repeated-passage scan: {quality["repeated_passage_families"]} exact source families; '
+                    f'{len(quality["repeated_passage_mismatches"])} inconsistent fret patterns. '
+                    'Each occurrence retains its timing and locally clipped sustains; source variations remain separate.')
     warnings.append(f'Whole-song quality scan: {quality["avoidable_pitch_reversals"]} avoidable pitch reversals '
                     f'({quality["required_position_resets"]} five-fret position resets required), '
                     f'{len(quality["repeated_pitch_switches"])} repeated-pitch color changes, '
@@ -254,6 +265,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     chart = render_chart(song, notes, title, artist, audio_name, source_track=track, hopo_mode=hopo_mode, author=author,
                          lower_difficulties=lower, tab_author=tab_author)
     provenance['conversion']['dense_beat_lines'] = dense_beat_lines
+    provenance['conversion']['octave_doubles'] = octave_doubles
     if dense_beat_lines:
         chart, grid = dense_beat_grid(chart,song,notes)
         provenance['conversion']['beat_grid'] = grid
@@ -272,7 +284,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         payload.mkdir()
         (payload / "notes.chart").write_text(chart, encoding="utf-8")
         (payload / "song.ini").write_text("[song]\n" + "".join(f"{k} = {v}\n" for k, v in metadata.items()), encoding="utf-8")
-        if song.source_info or tab_author or music_video:
+        if song.source_info or tab_author or music_video or octave_doubles:
             (payload / 'chtabber-source.json').write_text(json.dumps(provenance, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
         if cover_art:
             prepare_art(Path(cover_art), payload / "album.jpg")

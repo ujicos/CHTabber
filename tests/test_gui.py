@@ -50,6 +50,8 @@ def test_desktop_import_select_and_export(tmp_path, clip):
         pytest.skip("Tk display is unavailable")
     root.withdraw()
     app = App(root, preferences_path=tmp_path / 'preferences.json')
+    assert not app.dense_beat_lines.get()
+    assert not app.octave_doubles.get()
     app.auto_metadata.set(False)
     app.auto_lyrics.set(False)
     app.overwrite.set(True)
