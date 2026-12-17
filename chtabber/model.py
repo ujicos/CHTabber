@@ -17,6 +17,7 @@ class Note:
     palm_muted: bool = field(default=False, compare=False)
     technique_override: str | None = field(default=None, compare=False)
     priority: int = field(default=0, compare=False)
+    compact_voicing: bool = field(default=False, compare=False)
 
 
 @dataclass

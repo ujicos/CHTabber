@@ -37,7 +37,7 @@ def repeated_passages(track, boundaries=None, *, techniques=False):
         for tick, notes in sorted(groups.items()):
             voices = []
             for note in notes:
-                voice = (note.pitch, note.open, note.duration, note.palm_muted)
+                voice = (note.pitch, note.open, note.duration, note.palm_muted, note.compact_voicing)
                 if techniques:
                     voice += (note.string, note.fret, note.hopo, note.tap, note.technique_override)
                 voices.append(voice)

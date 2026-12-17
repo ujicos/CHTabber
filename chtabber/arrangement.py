@@ -44,6 +44,9 @@ def double_lower_octave_repeats(track):
     result = copy.deepcopy(track)
     result.notes += [Note(n.tick,n.duration,n.pitch-12,hopo=False,priority=n.priority)
                      for n in track.notes if n.tick in doubled]
+    for note in result.notes:
+        if note.tick in doubled:
+            note.compact_voicing=True
     result.notes.sort(key=lambda n:(n.tick,n.pitch))
     return result,len(doubled)
 
@@ -122,7 +125,19 @@ def vocal_to_guitar(song, lead, *, vocal_track_id=None, pause_seconds=2.0):
 
 def interpret_track(track, profile):
     if profile in {'guitar', 'technical'}:
-        return track
+        from collections import defaultdict
+        groups=defaultdict(list)
+        for note in track.notes:
+            groups[note.tick].append(note)
+        tuning=[n.pitch-n.fret for n in track.notes if n.string is not None and n.fret is not None]
+        lowest=min(tuning) if tuning else min((n.pitch for n in track.notes if n.open),default=None)
+        notes=[]
+        for tick,chord in sorted(groups.items()):
+            # Lowest-string open chugs remain purple. Higher open strings still
+            # carry melody; mixed fretted/open chords retain their voices.
+            voiced=any(not n.open for n in chord) or not any(n.pitch==lowest for n in chord)
+            notes.extend(replace(n,open=False) if n.open and voiced else replace(n) for n in chord)
+        return replace(track,notes=notes)
     # A tab's fret-0 encoding is not a purple guitar attack for synth/vocal sounds.
     return replace(track, notes=[replace(note, open=False, string=None, fret=None, palm_muted=False,
                                          hopo=None, tap=False, technique_override=None) for note in track.notes])

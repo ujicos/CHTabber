@@ -64,6 +64,9 @@ def test_lrc_export_padding_offset_and_independent_readers(tmp_path):
 
 def test_score_lyric_rest_skipping_and_video_timing():
     part = sample_part()
+    # This test needs three vocal attacks; the shared guitar fixture's second
+    # beat is normally a tie and must not consume a new syllable.
+    part['measures'][0]['voices'][0]['beats'][1]['notes'][0].pop('tie')
     part['newLyrics'] = [{'offset': 1, 'text': 'Bright blue lights'}, {'offset': 1, 'text': 'Ignored verse'}]
     song = notation_song(info_fixture(), [(0, part)])
     song.lyrics = score_lyrics(part, song.measure_ticks)
@@ -73,6 +76,15 @@ def test_score_lyric_rest_skipping_and_video_timing():
     adjusted = adjust_score_lyrics(synced, -100, 250)
     assert [adjusted.seconds_at(item.tick) - .1 for item in adjusted.lyrics] == pytest.approx([1.5, 2, 3.5], abs=.001)
     assert song.lyrics[0].tick == 0
+
+
+def test_tied_vocal_notes_extend_a_syllable_without_shifting_later_words():
+    part=sample_part()
+    part['newLyrics']=[{'offset':1,'text':'Bright lights'}]
+    song=notation_song(info_fixture(),[(0,part)])
+    lyrics=score_lyrics(part,song.measure_ticks)
+    assert [(item.tick,item.text) for item in lyrics]==[(0,'Bright'),(1920,'lights')]
+    assert lyrics[0].end_tick==960
 
 
 def test_songsterr_imports_vocal_lyrics_separately(monkeypatch):

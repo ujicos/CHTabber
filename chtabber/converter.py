@@ -10,7 +10,7 @@ import wave
 from .chart import author_credit, map_notes, render_chart, text_value
 from .importers import load_song
 from .model import Song
-from .merge import merge_lead_rhythm
+from .merge import merge_lead_rhythm,uncovered_guitar_sections
 from .sng import write_sng
 from .metadata import prepare_art
 from .guitar import analyze_guitar
@@ -119,6 +119,17 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         track = next((t for t in candidates if t.id == track_id), None)
         if track is None:
             raise ValueError(f"Track {track_id} is empty, percussion, or does not exist. Use 'tracks' to list parts.")
+    uncovered_message=None
+    if rhythm_track_id is None:
+        for backing in candidates:
+            if backing.id!=track.id and re.search(r'rhythm|guitar',backing.name,re.I):
+                gaps=uncovered_guitar_sections(song,track,backing)
+                if gaps:
+                    uncovered_message=f'The selected part leaves {len(gaps)} empty sections while {backing.name} plays. Enable Merge lead + rhythm to include that guitar content.'
+                    break
+    # Interpret each instrument's open strings before choosing foreground parts;
+    # merging first can mistake an upper open melody for a background chug.
+    track = interpret_track(track, profile)
     doubled_count = 0
     if octave_doubles:
         # Establish the authored lead voicing before focus selection, so a
@@ -129,8 +140,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         rhythm = next((t for t in candidates if t.id == rhythm_track_id), None)
         if rhythm is None:
             raise ValueError("Choose a pitched, nonempty rhythm track.")
+        rhythm = interpret_track(rhythm, profile)
         track, merged_count = merge_lead_rhythm(track, rhythm, merge_mode, song.measure_ticks[::4] or None)
-    track = interpret_track(track, profile)
     vocal_message = None
     if chart_vocals:
         track, vocal_count, phrases, vocal_name = vocal_to_guitar(song, track, vocal_track_id=vocal_track_id)
@@ -154,6 +165,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if not notes:
         raise ValueError("The selected track has no convertible notes.")
     warnings = list(song.warnings)
+    if uncovered_message:
+        warnings.append(uncovered_message)
     if octave_doubles:
         warnings.append(f'Optional lower-octave repeat voicing: {doubled_count} attacks authored as compact doubles. These are gameplay choices, not additional voices transcribed from the tab.')
     quality = audit_mapping(track, notes, song.measure_ticks[::2] or None)
@@ -183,8 +196,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         warnings.append(f"Embedded {len(song.lyrics)} timed lyric events for Clone Hero; start padding and lyric offset are applied.")
     elif lyrics_enabled:
         warnings.append("No timed lyrics were embedded. Enable synchronized lyric lookup or choose a timed .lrc file in Lyrics.")
-    if any(note.open for note in track.notes):
-        warnings.append("Source fret 0 mapped to purple open notes; mixed open/fretted chords become one open attack.")
+    if profile in {'guitar','technical'} and any(note.open or note.fret==0 for note in track.notes):
+        warnings.append('Open-string interpretation: lowest-string open chugs remain purple; higher open-string melody and mixed open/fretted chords retain their pitched voices.')
     if merged_count is not None:
         detail = {"blend": "selected a musical part per phrase, with the other part filling rests",
                   "gaps": "filled lead silence", "layer": "layered both parts"}[merge_mode]

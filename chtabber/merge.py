@@ -5,6 +5,21 @@ from .model import Note, Track, RESOLUTION
 from .guitar import _legato_runs, _monophonic_runs
 
 
+def uncovered_guitar_sections(song, lead, backing):
+    """Find substantial empty lead windows with clearly active backing guitar."""
+    bars=song.measure_ticks
+    if len(bars)<2:
+        return []
+    result=[]
+    for index in range(0,len(bars)-1,4):
+        start,end=bars[index],bars[min(index+4,len(bars)-1)]
+        lead_attacks={n.tick for n in lead.notes if start<=n.tick<end}
+        backing_attacks={n.tick for n in backing.notes if start<=n.tick<end}
+        if not lead_attacks and len(backing_attacks)>=4:
+            result.append((start,end))
+    return result
+
+
 def merge_lead_rhythm(lead: Track, rhythm: Track, mode: str = "gaps",
                       phrase_starts: list[int] | None = None) -> tuple[Track, int]:
     """Choose phrase focus, fill lead rests, or explicitly layer both parts."""
@@ -122,13 +137,18 @@ def _focus_parts(lead, rhythm, phrase_starts):
             protected = protected or melodic_lead or bridge
             if not protected and lead_poly < 0.15 and backing_poly > lead_poly + 0.1 and (movement <= 0.55 or repeated):
                 chosen = "rhythm"
+            lead_attacks=len({n.tick for n in primary.notes})
+            backing_attacks=len({n.tick for n in backing.notes})
+            muted=sum(n.palm_muted for n in backing.notes)/len(backing.notes)
+            if not protected and muted>=.25 and backing_attacks>=max(8,lead_attacks*2):
+                chosen='rhythm'
         decisions.append((start, finish, chosen))
     # Matching pairs of source parts must not switch focus merely because one
     # occurrence has different neighbors. Keep the lead if either occurrence
     # established it as the foreground part.
     families = {}
     def fingerprint(track, start, finish):
-        return tuple(sorted(((n.tick-start,n.duration,n.pitch,n.open,n.hopo,n.tap,n.palm_muted)
+        return tuple(sorted(((n.tick-start,n.duration,n.pitch,n.open,n.hopo,n.tap,n.palm_muted,n.compact_voicing)
                              for n in track.notes if start <= n.tick < finish), key=repr))
     for index,(start,finish,chosen) in enumerate(decisions):
         key = (finish-start, fingerprint(lead,start,finish), fingerprint(rhythm,start,finish))

@@ -79,7 +79,7 @@ CLI: `--music-video "https://www.youtube.com/watch?v=Wlu0Q_8AdF8"`, `--music-vid
 Open **Arrangement** for the following controls:
 
 - **Automatic** selects a profile from the genre tag; use an explicit choice when catalog labels are vague.
-- **Guitar / rock / metal** retains fret-0 open attacks and conservative physical techniques. Legato slides affect the destination, and short reachable hammer/pull turns can be inferred even when a whole run is broken by chugs or rests.
+- **Guitar / rock / metal** retains low open chugs, preserves higher open-string melody and voiced chords, and uses conservative physical techniques. Legato slides affect the destination, and short reachable hammer/pull turns can be inferred even when a whole run is broken by chugs or rests.
 - **Technical guitar** additionally charts qualifying continuous lead figures as taps. This is an explicit gameplay style, not a claim that the guitarist used two-handed tapping. Slow high notes do not automatically become taps. **Follow tab** disables this inference; explicit technique ranges still take priority.
 - **Electronic / synth** and **Pop / vocal** interpret pitches as melody rather than physical guitar fret positions. Fret 0 does not create purple opens in these profiles, and guitar-specific tapping/hammer assumptions are removed. Select the synth, bass, or melody part you want in **Song & guitar parts**. Electronic music is not treated as a metal guitar performance.
 
@@ -205,7 +205,7 @@ Use `--album`, `--year`, `--genre`, and `--cover-art "C:\Music\cover.jpg"` for m
 - Songsterr notation imports instrumental parts directly and keeps the pitched vocal melody separate, retaining musical durations, ties, tempo changes, signatures, and section markers.
 - **Guitar-aware** technique behavior is the default. Imported hammer-on/pull-off destinations and tap markings are retained; conservative lead-phrase inference fills missing legato annotations. The strict **Follow tab** option treats unmarked attacks as strums. A source hammer mark connects the marked note to the following note on that string. Musical MIDI has no guitar fret/technique annotations, so its unclassified notes use game automatic behavior.
 - Songsterr links with a track suffix such as `t1` select that part by default; you can change the selection or merge it with another part.
-- Source fret **0** in guitar/technical profiles becomes a purple **open note** (the `.chart` open-note code is `N 7`; `N 0` is green). This tool collapses mixed open/fretted source chords to a single open attack as a mapping policy, which loses some voicing detail. Electronic/pop/vocal melody notes use pitches rather than physical open-string interpretation. Musical MIDI does not infer open strings.
+- In guitar/technical profiles, lowest-string open chugs become purple **open notes** (`N 7`; `N 0` is green). Higher open strings carry melody pitches, and mixed open/fretted source chords retain their voiced pitches instead of collapsing to one purple attack. Electronic/pop/vocal melody notes use pitches rather than physical open-string interpretation. Musical MIDI does not infer open strings.
 - Pitches are mapped within two-measure phrases (eight beats for MIDI), using look-ahead to preserve ascending/descending motion and repeated figures. Different adjacent pitches move between frets instead of flattening into the same color just because a later solo expands the song's range. A pitch can use different frets in different phrases; five buttons cannot encode every guitar pitch globally.
 - Different simultaneous pitches receive different frets. Chords default to at most three notes. The default merge retains authored voices from the selected instrument, avoiding invented chords made from unrelated lead and rhythm melodies. Explicit layering prioritizes the lead when reducing the combined voicing. The single-fret setting keeps the highest priority pitch at each onset.
 - Changed source notes and chord shapes keep visible fret switches through phrase boundaries and the occupied-fret allocation pass. Changes in inner voices remain visible even when a larger chord is reduced. Five-note chords already occupy all five frets, so some voicing changes cannot be represented by a different colored chord.
@@ -221,7 +221,7 @@ Use `--album`, `--year`, `--genre`, and `--cover-art "C:\Music\cover.jpg"` for m
 - Bends, slides, grace notes, picking effects, MIDI expression, and pitch bends do not become special chart mechanics. Dead GP5 notes are treated as ordinary attacks.
 - There is no manual fret editor, drums, bass output, or star power yet. Moonscraper can add these after export.
 - MIDI type 2 and SMPTE time division are rejected. Silent exports are limited to four hours.
-- Backing audio is re-encoded to Ogg when start padding is enabled; with padding disabled, local audio is copied unchanged. YouTube retrieval caches MP3. Check the recording's alignment and review trailing silence/song length before sharing.
+- Backing audio is re-encoded to Ogg when start padding is enabled; M4A/FLAC is always converted to Ogg. With padding disabled, other supported backing formats are copied unchanged. YouTube retrieval caches MP3. Check the recording's alignment and review trailing silence/song length before sharing.
 
 ## Development and verification
 

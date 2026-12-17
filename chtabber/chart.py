@@ -37,7 +37,8 @@ def _chord_anchors(events):
         pitches = tuple(notes)
         if len(pitches) == 3 and None not in pitches:
             families[tuple(p - pitches[0] for p in pitches)].add(pitches)
-    palette = sorted(combinations(range(5), 3), key=lambda lanes: (sum(lanes), lanes))
+    palette = sorted((lanes for lanes in combinations(range(5),3) if lanes!=(0,2,4)),
+                     key=lambda lanes:(sum(lanes),lanes))
     anchors = {}
     for chords in families.values():
         if 1 < len(chords) <= len(palette):
@@ -69,20 +70,37 @@ def _melody_anchors(events):
     return anchors
 
 
-def _octave_anchors(events):
-    """Give moving octave lines adjacent grips with room for their next peak."""
+def _octave_anchors(events, compact_ticks=None):
+    """Keep written octave voicings varied; compact doubles are an opt-in style."""
     anchors,run = {},[]
+    compact_ticks=compact_ticks or set()
+    families=defaultdict(lambda:defaultdict(int))
+    for tick,source in events:
+        pitches=tuple(source)
+        if tick not in compact_ticks and len(pitches)==2 and None not in pitches and pitches[1]-pitches[0] in (12,24):
+            families[pitches[1]-pitches[0]][pitches[0]]+=1
     def finish():
         roots = sorted({min(source) for tick,source in run})
-        if 1 < len(roots) <= 4:
-            positions = {pitch:round(i*3/(len(roots)-1)) for i,pitch in enumerate(roots)}
+        if roots:
+            compact=run[0][0] in compact_ticks
+            if not compact:
+                interval=max(run[0][1])-min(run[0][1])
+                counts=families[interval]
+                if len(counts)<=9:
+                    roots=sorted(counts)
+            palette=([(0,1),(1,2),(2,3),(3,4)] if compact else
+                     [(0,2),(0,3),(1,4),(2,4)] if len(roots)<=4 else
+                     [(0,1),(0,2),(1,2),(0,3),(1,3),(2,3),(1,4),(2,4),(3,4)])
+            positions = {pitch:palette[round(i*(len(palette)-1)/max(1,len(roots)-1))] for i,pitch in enumerate(roots)}
+            if len(roots)==1:
+                positions[roots[0]]=(1,2) if compact else (1,3)
             for tick,source in run:
-                lane = positions[min(source)]
-                anchors[tick] = (lane,lane+1)
+                anchors[tick] = positions[min(source)]
     for tick,source in events:
         pitches = tuple(source)
         octave = len(pitches)==2 and None not in pitches and pitches[1]-pitches[0] in (12,24)
-        if not octave or (run and tick > run[-1][0]+max(run[-1][1].values())+RESOLUTION//2):
+        if not octave or (run and (tick > run[-1][0]+max(run[-1][1].values())+RESOLUTION//2
+                                  or (tick in compact_ticks)!=(run[-1][0] in compact_ticks))):
             finish()
             run=[]
         if octave:
@@ -118,7 +136,7 @@ def _pedal_anchors(events):
     return anchors
 
 
-def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=None, octave_anchors=None):
+def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=None, octave_anchors=None, compact_ticks=None):
     """Fit local pitch contours to five frets, preserving every chord voice.
 
     Dynamic programming looks ahead across the phrase, so neighboring pitches
@@ -143,7 +161,7 @@ def _phrase_lanes(events, signatures=None, chord_anchors=None, melody_anchors=No
             fit = 0 if lanes == (7,) else sum(2 * (lane - preferred[pitch]) ** 2 for pitch, lane in zip(current, lanes))
             if len(current) == 2 and None not in current:
                 interval = current[1] - current[0]
-                if interval in (12,24):
+                if interval in (12,24) and compact_ticks and tick in compact_ticks:
                     fit += 20 * (lanes[1]-lanes[0]-1)**2
             if octave_anchors and tick in octave_anchors:
                 fit += sum(64*(lane-anchor)**2 for lane,anchor in zip(lanes,octave_anchors[tick]))
@@ -296,10 +314,11 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
     planned = []
     anchors = _chord_anchors([event for events in phrases.values() for event in events])
     melody = _melody_anchors([event for events in phrases.values() for event in events])
-    octaves = _octave_anchors([event for events in phrases.values() for event in events])
+    compact_ticks={n.tick for n in track.notes if n.compact_voicing}
+    octaves = _octave_anchors([event for events in phrases.values() for event in events],compact_ticks)
     for events in phrases.values():
         local_melody = {**melody, **_pedal_anchors(events)}
-        planned.extend((tick, source, lanes) for (tick, source), lanes in zip(events, _phrase_lanes(events, signatures, anchors, local_melody, octaves)))
+        planned.extend((tick, source, lanes) for (tick, source), lanes in zip(events, _phrase_lanes(events, signatures, anchors, local_melody, octaves,compact_ticks)))
     planned = _repair_melodic_contours(planned, signatures)
     # A tied note may still be ringing when another string is attacked. Keep
     # that other pitch off its occupied lane, rather than flattening the dyad.

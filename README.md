@@ -28,6 +28,8 @@ Features include lead/rhythm merging, genre profiles, optional vocal-melody char
 
 Exact repeated passages reuse a common Expert fret pattern and inferred technique choices. Changed pitches, rhythms, and explicit source techniques remain separate; each occurrence keeps its own timing and sustain spacing.
 
+Written octave chords use varied, spaced voicings rather than being restricted to adjacent frets. Lowest-string open chugs remain purple; higher open-string melodies and mixed open/fretted chords retain their pitched movement. When another named guitar clearly fills empty selected-part sections, the desktop preselects lead/rhythm merging; you can change that selection. Dense palm-muted breakdowns can take focus over sparse background lead chords.
+
 Beat lines follow the source BPM/meter by default; notes can correctly fall between them. The optional **Compact doubles for lower-octave repeats** setting (`--octave-doubles`) authors adjacent two-fret shapes for matching melodies repeated an octave or two lower. This is a gameplay arrangement choice, not a claim that extra voices exist in the source tab.
 
 ### Audio-only experiment
@@ -183,7 +185,7 @@ Useful options:
 
 - The source tab can be incomplete or inaccurate. Automatic mapping and part selection can also make musical mistakes.
 - Inferred techniques, solo ranges, practice labels, and intensity ratings need review. Easy/Medium/Hard are approximate reductions, not hand-authored difficulties.
-- Five frets cannot encode every guitar pitch or voicing. Long runs can require position resets, and the guitar profile's open-note policy can lose chord voices.
+- Five frets cannot encode every guitar pitch or voicing. Long runs can require position resets, and large source chords may need reduction.
 - Some score navigation, alternate endings, swing, effects, and MIDI expression are unsupported or simplified. An unfolded/performed MIDI export can help with unsupported score timing.
 - Only five-fret guitar is exported. There is no built-in manual fret editor, drums/bass output, or automatic star power authoring.
 - Songsterr integration uses unofficial public endpoints. Service changes, restricted tabs, or unavailable recordings can interrupt online features; local files/audio remain alternatives.

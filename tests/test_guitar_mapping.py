@@ -102,13 +102,13 @@ def test_different_chord_families_can_follow_each_other_without_empty_paths():
     assert all(a != b for a, b in zip(shapes, shapes[1:]))
 
 
-def test_octave_dyad_is_compact_even_with_high_lead_notes():
+def test_written_octave_dyad_keeps_a_neutral_spaced_grip():
     track = Track(1, 'Wide voicing', [Note(0, 240, 80), Note(240, 240, 75),
                                      Note(480, 240, 53), Note(480, 240, 65),
                                      Note(720, 240, 70)])
     mapped = map_notes(track)
     chord = [lane for tick, lane, _ in mapped if tick == 480]
-    assert len(chord) == 2 and chord[1] - chord[0] == 1
+    assert len(chord) == 2 and chord[1] - chord[0] == 2
     assert {tick for tick, _, _ in mapped} == {0, 240, 480, 720}
 
 
@@ -134,7 +134,7 @@ def test_rising_octave_riff_reserves_headroom_across_phrase_boundaries():
                                  for i,root in enumerate(roots) for interval in (0,12)])
     mapped = map_notes(track,phrase_starts=[0,1440,2880])
     shapes = [tuple(lane for tick,lane,d in mapped if tick==i*480) for i in range(len(roots))]
-    assert shapes == [(0,1),(1,2),(1,2),(2,3),(2,3),(3,4)]
+    assert shapes == [(0,2),(0,3),(0,3),(1,4),(1,4),(2,4)]
 
 
 def test_lower_octave_doubles_are_optional_and_keep_source_unchanged():
@@ -205,6 +205,32 @@ def test_repeated_audio_pitch_keeps_color_after_context_and_silence_changes():
         track=Track(1,'Audio context',notes)
         mapped=map_notes(track,phrase_starts=list(range(0,23041,3840)))
         assert not audit_mapping(track,mapped)['repeated_pitch_switches']
+
+
+def test_nine_written_octave_voicings_remain_distinct_in_repeated_choruses():
+    roots=[45,47,50,52,54,55,57,59,62]
+    notes=[Note(start+i*480,480,root+interval) for start in (0,7680)
+           for i,root in enumerate(roots) for interval in (0,12)]
+    mapped=map_notes(Track(1,'Chorus',notes),phrase_starts=[0,3840,7680,11520,15360])
+    def shape(t):return tuple(lane for tick,lane,d in mapped if tick==t)
+    assert len({shape(i*480) for i in range(9)})==9
+    assert [shape(i*480) for i in range(9)]==[shape(7680+i*480) for i in range(9)]
+    assert all(shape(i*480)[1]<=shape((i+1)*480)[1] for i in range(8))
+
+
+def test_dense_breakdown_is_not_hidden_under_sparse_background_lead_chords():
+    lead=Track(1,'Lead',[Note(0,7680,p) for p in (67,74)])
+    rhythm=Track(2,'Rhythm',[Note(i*240,240,p,palm_muted=True) for i in range(32) for p in (40,47)])
+    merged,_=merge_lead_rhythm(lead,rhythm,'blend',[0,7680])
+    assert {n.tick for n in merged.notes}=={i*240 for i in range(32)}
+    assert {n.pitch for n in merged.notes}=={40,47}
+
+
+def test_transposed_power_chord_family_does_not_default_to_green_yellow_orange():
+    notes=[Note(i*3840,480,root+interval) for i,root in enumerate([40,41,45]) for interval in (0,7,12)]
+    mapped=map_notes(Track(1,'Power chord movement',notes))
+    shapes=[tuple(lane for tick,lane,d in mapped if tick==i*3840) for i in range(3)]
+    assert len(set(shapes))==3 and (0,2,4) not in shapes
 
 
 def test_close_chord_tones_stay_separate_in_wide_range_song():

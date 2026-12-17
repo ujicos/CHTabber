@@ -76,8 +76,10 @@ def score_lyrics(part, measure_ticks):
             if not isinstance(fraction, list) or len(fraction) != 2 or fraction[1] <= 0:
                 raise ValueError("The vocal score contains an unsupported lyric duration.")
             duration = Fraction(*fraction) * 4 * RESOLUTION
-            if not beat.get("rest") and any(not note.get("rest") for note in beat.get("notes", [])):
+            if not beat.get("rest") and any(not note.get("rest") and not note.get('tie') for note in beat.get("notes", [])):
                 positions.append((round(tick), round(tick + duration)))
+            elif positions and any(note.get('tie') for note in beat.get('notes',[])):
+                positions[-1]=(positions[-1][0],round(tick+duration))
             tick += duration
     events = [Lyric(tick, str(chunk).replace("+", " "), end) for chunk, (tick, end) in zip(chunks, positions)
               if str(chunk).strip() and chunk not in {"+", "_"}]

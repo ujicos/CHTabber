@@ -2,6 +2,17 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.11.1
+
+Commit message: `fix(charting): preserve voiced guitar movement and tied lyric timing`
+
+- Distinguish written octave-chord voicings from optional authored compact doubles; provide varied shapes for larger octave progressions.
+- Preserve higher open-string melodies and mixed open/fretted chord voices while retaining low open chugs.
+- Preselect desktop merging when another named guitar covers empty selected-part sections; favor dense palm-muted breakdowns over sparse background lead chords.
+- Tied vocal notes extend the previous syllable instead of advancing the lyric counter.
+- Rebuild Dying for Attention with both guitar parts and corrected score lyric timing; restore wider voicing only in Boat's Riff 16 occurrences.
+- Validation: 199 non-GUI tests plus desktop merge/export checks passed. Independent package parsing confirms Boat notes outside Riff 16, tempo and backing audio are unchanged; Dying retains the same 258 lyric syllables on untied vocal attacks, distinguishes all nine written octave voicings, and removes both long gaps containing active guitar notation.
+
 ## 0.11.0
 
 Commit message: `feat(audio): generate playable electronic charts from local recordings`

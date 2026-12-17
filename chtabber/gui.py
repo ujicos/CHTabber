@@ -506,7 +506,10 @@ class App:
         secondary = next((i for i, t in enumerate(self.playable) if i != preferred and "rhythm" in t.name.lower()),
                          next((i for i in range(len(self.playable)) if i != preferred), preferred))
         self.rhythm.current(secondary)
-        self.merge.set(False)
+        from .merge import uncovered_guitar_sections
+        backing=self.playable[secondary]
+        self.merge.set(secondary!=preferred and bool(re.search(r'rhythm|guitar',backing.name,re.I))
+                       and bool(uncovered_guitar_sections(song,self.playable[preferred],backing)))
         self.title.set(song.title)
         self.artist.set(song.artist)
 

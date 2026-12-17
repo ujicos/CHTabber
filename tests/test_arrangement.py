@@ -261,3 +261,15 @@ def test_audio_import_rejects_silence_and_invalid_bpm_before_inference(tmp_path)
         transcribe_audio(wav,bpm=float('nan'))
     with pytest.raises(ValueError,match='silent'):
         transcribe_audio(wav)
+
+
+def test_open_string_melody_and_mixed_voicings_keep_pitch_while_low_chugs_stay_open():
+    source=Track(1,'Guitar',[Note(0,240,36,open=True,string=5,fret=0),
+        Note(240,240,48,open=True,string=3,fret=0),Note(480,240,57,open=True,string=1,fret=0),
+        Note(720,240,36,open=True,string=5,fret=0),Note(720,240,60,string=1,fret=3)])
+    adapted=interpret_track(source,'guitar')
+    assert [n.open for n in adapted.notes]==[True,False,False,False,False]
+    mapped=map_notes(adapted)
+    assert [lane for tick,lane,d in mapped if tick==0]==[7]
+    assert len([lane for tick,lane,d in mapped if tick==720])==2
+    assert source.notes[1].open and source.notes[3].open

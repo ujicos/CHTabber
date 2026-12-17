@@ -56,6 +56,24 @@ def test_audio_only_desktop_import_selects_original_audio_and_arrangement(tmp_pa
         assert json.loads(files['chtabber-source.json'])['source']['kind']=='Audio'
     finally:
         app.executor.shutdown(wait=True);root.destroy()
+
+
+def test_desktop_preselects_merge_when_rhythm_covers_empty_lead_sections(tmp_path):
+    try:
+        root=tk.Tk()
+    except tk.TclError:
+        pytest.skip('Tk display unavailable')
+    root.withdraw();app=App(root,preferences_path=tmp_path/'preferences.json')
+    try:
+        lead=Track(1,'Lead Guitar',[Note(i*480,480,60+i%3) for i in range(8)])
+        rhythm=Track(2,'Rhythm Guitar',[Note(3840+i*240,240,p) for i in range(48) for p in (40,47)])
+        song=Song('Full guitars',tracks=[lead,rhythm],end_tick=15360,measure_ticks=list(range(0,15361,1920)))
+        app.set_song(song)
+        assert app.merge.get() and app.tracks.current()!=app.rhythm.current()
+        app.merge.set(False)
+        assert not app.merge.get()  # Selection stays under the user's control.
+    finally:
+        app.executor.shutdown(wait=True);root.destroy()
 from test_video import clip
 
 
