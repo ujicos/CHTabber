@@ -8,19 +8,21 @@ from .workflow import export_song
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Convert Guitar Pro, Songsterr, or MIDI to Clone Hero five-fret guitar.")
+    parser = argparse.ArgumentParser(description="Convert notation or experimental audio transcription to Clone Hero five-fret guitar.")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("gui", help="Open the desktop app (also the default without arguments)")
     listing = sub.add_parser("tracks", help="List playable parts before converting")
-    listing.add_argument("input", help="Local .gp/.gp5/MIDI file or Songsterr URL")
+    listing.add_argument("input", help="Local Guitar Pro/MIDI/audio file or Songsterr URL")
     lookup = sub.add_parser("info", help="Look up Songsterr artist, title, and linked recordings")
     lookup.add_argument("link")
     export = sub.add_parser("convert", help="Create .sng plus an editable song folder")
-    export.add_argument("input", help="Local .gp/.gp5/MIDI file or Songsterr URL")
+    export.add_argument("input", help="Local Guitar Pro/MIDI/audio file or Songsterr URL")
+    export.add_argument('--audio-mode',choices=('melody','balanced','moderate'),default='balanced',help='Experimental audio-only arrangement; moderate adds selected rhythmic accents')
+    export.add_argument('--audio-bpm',type=float,help='Override estimated BPM for an audio-only import')
     export.add_argument("-o", "--output", type=Path, required=True, help="Base .sng path; app version and collision counter are added unless --overwrite is used")
     export.add_argument("--track", type=int, help="Track ID from 'tracks'; defaults to a named guitar part or first pitched part")
     audio = export.add_mutually_exclusive_group()
-    audio.add_argument("--audio", type=Path, help="Backing .ogg, .opus, .mp3, or .wav")
+    audio.add_argument("--audio", type=Path, help="Backing .ogg/.opus/.mp3/.wav/.m4a/.flac")
     audio.add_argument("--silent", action="store_true", help="Include silent practice audio instead of a recording")
     audio.add_argument("--youtube", help="Retrieve this YouTube recording as MP3")
     export.add_argument("--songsterr", help="Use metadata and recording choices from this link with a local input")
@@ -82,7 +84,16 @@ def main(argv=None):
             return
         remote = args.input.startswith(("https://", "http://", "www.songsterr.com/", "songsterr.com/"))
         info = fetch_info(args.input) if remote else None
-        song = fetch_tab(info, progress, include_lyrics=args.command == "convert" and not args.no_lyrics) if remote else load_song(args.input)
+        from .audio_chart import AUDIO_INPUTS
+        audio_input = not remote and Path(args.input).suffix.lower() in AUDIO_INPUTS
+        if audio_input:
+            song=load_song(args.input,audio_mode=getattr(args,'audio_mode','balanced'),audio_bpm=getattr(args,'audio_bpm',None),progress=progress)
+            if args.command=='convert' and not (args.audio or args.silent or args.youtube):
+                args.audio=Path(args.input)
+            if args.command=='convert' and args.chart_profile=='auto':
+                args.chart_profile='electronic'
+        else:
+            song = fetch_tab(info, progress, include_lyrics=args.command == "convert" and not args.no_lyrics) if remote else load_song(args.input)
         if args.command == "tracks":
             print(f"{song.artist} — {song.title}")
             for track in song.tracks:

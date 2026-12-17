@@ -193,6 +193,20 @@ def test_cli_normal_grid_is_default_and_dense_grid_requires_opt_in(tmp_path,monk
     assert not options[0]['dense_beat_lines'] and options[1]['dense_beat_lines']
 
 
+def test_repeated_audio_pitch_keeps_color_after_context_and_silence_changes():
+    import random
+    from chtabber.quality import audit_mapping
+    rng=random.Random(44)
+    for trial in range(28):
+        notes=[];tick=0
+        for i in range(40):
+            pitch=rng.choice([48,55,60,61,62,70]);duration=rng.choice([74,119,240,364])
+            notes.append(Note(tick,duration,pitch));tick+=rng.choice([224,249,320,1200])
+        track=Track(1,'Audio context',notes)
+        mapped=map_notes(track,phrase_starts=list(range(0,23041,3840)))
+        assert not audit_mapping(track,mapped)['repeated_pitch_switches']
+
+
 def test_close_chord_tones_stay_separate_in_wide_range_song():
     notes = [Note(index * 240, 200, 30 + index * 3) for index in range(16)]
     notes += [Note(3840, 480, pitch) for pitch in (50, 51)]

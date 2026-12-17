@@ -307,6 +307,7 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
     assigned = []
     attack_pitches = {}
     previous_source, previous_lanes = None, None
+    previous_end = None
     for tick, source, suggested in planned:
         active = {lane: item for lane, item in active.items() if item[1] > tick}
         if suggested == (7,):
@@ -315,7 +316,10 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
         else:
             active.pop(7, None)
             candidates = list(combinations(range(5), len(source)))
-            if signatures[tick] != previous_source and previous_lanes and previous_lanes != (7,):
+            if signatures[tick] == previous_source and previous_lanes in candidates:
+                candidates = [previous_lanes]
+            elif (signatures[tick] != previous_source and previous_lanes and previous_lanes != (7,)
+                  and previous_end is not None and tick <= previous_end+RESOLUTION//2):
                 candidates = [lanes for lanes in candidates if lanes != previous_lanes or len(lanes) == 5]
             # Every rendered tail now releases before the next attack. Source
             # let-ring durations must not force new notes onto awkward free lanes.
@@ -326,6 +330,7 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
             attack_pitches[tick, lane] = pitch
             active[lane] = (pitch, tick + length)
         previous_source, previous_lanes = signatures[tick], lanes
+        previous_end = tick+max(source.values())
     assigned = reuse_fret_patterns(track, assigned, phrase_starts)
     # Adapt the connecting music to the reused patterns, rather than letting
     # independent contour repair rewrite the repeats again.

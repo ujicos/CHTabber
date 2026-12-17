@@ -9,13 +9,16 @@ from .model import Lyric, Note, RESOLUTION, Song, Track
 from .guitar import sounding_pitch
 
 
-def load_song(path: Path | str) -> Song:
+def load_song(path: Path | str, *, audio_mode='balanced', audio_bpm=None, progress=None) -> Song:
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"Input file does not exist: {path}")
     suffix = path.suffix.lower()
+    from .audio_chart import AUDIO_INPUTS, transcribe_audio
+    if suffix in AUDIO_INPUTS:
+        return transcribe_audio(path,mode=audio_mode,bpm=audio_bpm,progress=progress)
     if suffix not in {".mid", ".midi", ".gp5", ".gp"}:
-        raise ValueError("Choose a .gp, .gp5, .mid, or .midi file.")
+        raise ValueError("Choose Guitar Pro, MIDI, or a supported audio file (.m4a/.mp3/.wav/.ogg/.opus/.flac).")
     try:
         if suffix == ".gp":
             from .modern_gp import load_gp

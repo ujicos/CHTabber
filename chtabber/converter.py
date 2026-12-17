@@ -25,7 +25,7 @@ from . import __version__
 from .beat_grid import dense_beat_grid
 from .video import prepare_video, validate_video_offset, MAX_VIDEO_BYTES
 
-AUDIO_EXTENSIONS = {".ogg", ".opus", ".mp3", ".wav"}
+AUDIO_EXTENSIONS = {".ogg", ".opus", ".mp3", ".wav", ".m4a", ".flac"}
 
 
 @dataclass
@@ -86,6 +86,13 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if merge_mode not in {"blend", "gaps", "layer"}:
         raise ValueError("Merge style must be blend, gaps, or layer.")
     song = song or load_song(input_path)
+    if song.source_info.get('kind')=='Audio':
+        if not audio and not silent:
+            audio=input_path
+        if chart_profile=='auto':
+            chart_profile='electronic'
+        if not cover_art:
+            cover_art=song.source_info.get('cover_art')
     tab_author = tab_author or song.source_info.get('tab_author') or None
     profile = resolve_profile(chart_profile, genre)
     validate_lyric_offset(lyric_offset_ms)
@@ -190,7 +197,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         audio = Path(audio)
         if not audio.is_file() or audio.suffix.lower() not in AUDIO_EXTENSIONS:
             raise ValueError("Audio must be an existing .ogg, .opus, .mp3, or .wav file.")
-        audio_name = "song.ogg" if padding_seconds else "song" + audio.suffix.lower()
+        audio_name = "song.ogg" if padding_seconds or audio.suffix.lower() in {'.m4a','.flac'} else "song" + audio.suffix.lower()
         if audio.resolve() == output.resolve():
             raise ValueError("Audio and output must be different files.")
         if trim_silence:
@@ -289,7 +296,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         if cover_art:
             prepare_art(Path(cover_art), payload / "album.jpg")
         if audio:
-            if padding_seconds or trim_end is not None:
+            if padding_seconds or trim_end is not None or audio.suffix.lower() in {'.m4a','.flac'}:
                 if trim_end is not None:
                     pad_audio(audio, payload / audio_name, padding_seconds, trim_end=trim_end)
                 else:

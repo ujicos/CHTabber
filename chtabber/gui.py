@@ -57,6 +57,8 @@ class App:
         self.trim_silence = tk.BooleanVar(value=True)
         self.dense_beat_lines = tk.BooleanVar(value=False)
         self.octave_doubles = tk.BooleanVar(value=False)
+        self.audio_import_mode = tk.StringVar(value='Balanced')
+        self.audio_bpm = tk.StringVar(value='')
         self.generate_difficulties = tk.BooleanVar(value=True)
         self.difficulty_rating = tk.StringVar(value="Automatic")
         self.silent = tk.BooleanVar(value=False)
@@ -99,6 +101,24 @@ class App:
         difficulty_page = ttk.Frame(self.notebook, padding=14)
         self.notebook.add(song_page, text="1 · Song & guitar parts")
         self.notebook.add(audio_page, text="2 · Audio & export")
+        audio_import_page = ttk.Frame(self.notebook,padding=14)
+        audio_import_page.columnconfigure(1,weight=1)
+        self.notebook.add(audio_import_page,text='Audio-only')
+        ttk.Label(audio_import_page,text='Experimental audio-only charting',style='Title.TLabel').grid(row=0,column=0,columnspan=3,sticky='w',pady=12)
+        ttk.Label(audio_import_page,text='Import an M4A, MP3, WAV, OGG, Opus or FLAC recording with Browse.\n'
+                  'Basic Pitch runs locally; your audio is not uploaded. First transcription can take a few minutes.\n'
+                  'Full mixes confuse instruments and harmonics: this is a playable arrangement, not an exact tab.\n\n'
+                  'Melody favors pitched events. Balanced adds selected accents.\n'
+                  'Moderate accents adds a little more rhythm while limiting chords and rapid bursts.\n'
+                  'Estimated BPM can be half/double-time; enter an override and re-analyze if needed.',wraplength=750).grid(row=1,column=0,columnspan=3,sticky='w',pady=12)
+        ttk.Label(audio_import_page,text='Arrangement').grid(row=2,column=0,sticky='w')
+        audio_style=ttk.Combobox(audio_import_page,textvariable=self.audio_import_mode,values=('Melody','Balanced','Moderate accents'),state='readonly')
+        audio_style.grid(row=2,column=1,columnspan=2,sticky='ew',pady=8)
+        self.controls.append((audio_style,'readonly'))
+        self.field(audio_import_page,3,'BPM override (optional)',self.audio_bpm)
+        reanalyze=ttk.Button(audio_import_page,text='Re-analyze selected audio',command=self.reanalyze_audio)
+        reanalyze.grid(row=4,column=0,columnspan=3,sticky='w',pady=12)
+        self.controls.append((reanalyze,'normal'))
         video_page = ttk.Frame(self.notebook,padding=14)
         video_page.columnconfigure(1,weight=1)
         self.notebook.add(video_page,text='Music video')
@@ -386,9 +406,30 @@ class App:
         self.root.after(100, poll)
 
     def browse_input(self):
-        path = filedialog.askopenfilename(filetypes=[("Guitar Pro / MIDI", "*.gp *.gp5 *.mid *.midi")])
+        path = filedialog.askopenfilename(filetypes=[("Notation or audio", "*.gp *.gp5 *.mid *.midi *.m4a *.mp3 *.wav *.ogg *.opus *.flac")])
         if not path:
             return
+        self.import_local(path)
+
+    def reanalyze_audio(self):
+        from .audio_chart import AUDIO_INPUTS
+        if not self.source or Path(self.source).suffix.lower() not in AUDIO_INPUTS:
+            self.set_status('Choose an audio recording with Browse first.')
+            return
+        self.import_local(self.source)
+
+    def import_local(self,path):
+        from .audio_chart import AUDIO_INPUTS
+        is_audio=Path(path).suffix.lower() in AUDIO_INPUTS
+        options={}
+        if is_audio:
+            try:
+                bpm=float(self.audio_bpm.get()) if self.audio_bpm.get().strip() else None
+            except ValueError:
+                self.set_status('Audio BPM must be a number, or blank for estimation.')
+                return
+            options={'audio_mode':{'Melody':'melody','Balanced':'balanced','Moderate accents':'moderate'}[self.audio_import_mode.get()],
+                     'audio_bpm':bpm,'progress':self.progress.put}
         self.song = None
         self.source = Path(path)
         self.info = None
@@ -403,7 +444,22 @@ class App:
             self.set_song(song)
             self.output.set(str(self.source.with_name(self.source.stem + "-CH.sng")))
             self.set_status("Ready. Choose a backing recording or enable silent practice.\n" + "\n".join(song.warnings))
-        self.run(lambda: load_song(path), done)
+            if is_audio:
+                self.audio.set(str(path))
+                self.chart_profile.set('Electronic / synth')
+                self.hopo_mode.set('Game automatic')
+                self.chord.set('2')
+                self.silent.set(False)
+                tags=song.source_info.get('audio_tags',{})
+                self.album.set(tags.get('album',''))
+                self.year.set(tags.get('date','')[:4])
+                self.genre.set(tags.get('genre') or 'Electronic')
+                art=song.source_info.get('cover_art')
+                if art:
+                    self.cover_art.set(art)
+                    self.show_art(art)
+                self.set_status('Ready: the original recording is selected as backing audio.\n'+'\n'.join(song.warnings))
+        self.run(lambda: load_song(path,**options), done)
 
     def set_song(self, song):
         self.song = song
@@ -572,7 +628,7 @@ class App:
         self.run(lambda: search_recordings(artist, title), done)
 
     def browse_audio(self):
-        path = filedialog.askopenfilename(filetypes=[("Backing audio", "*.ogg *.opus *.mp3 *.wav")])
+        path = filedialog.askopenfilename(filetypes=[("Backing audio", "*.ogg *.opus *.mp3 *.wav *.m4a *.flac")])
         if path:
             self.audio.set(path)
             self.youtube.set("")

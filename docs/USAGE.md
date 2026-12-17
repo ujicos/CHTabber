@@ -2,6 +2,20 @@
 
 A local Windows desktop tool and command-line converter for **Guitar Pro (`.gp` and `.gp5`), Songsterr links, and musical MIDI (`.mid` / `.midi`) → Clone Hero five-fret guitar**.
 
+## Experimental audio-only input
+
+Version 0.11.0 also imports local `.m4a`, `.mp3`, `.wav`, `.ogg`, `.opus`, and `.flac` recordings. Run setup after updating to install the local Basic Pitch model/runtime and analysis dependencies. Choose a recording with Browse; the original recording becomes the backing audio, and embedded title/artist/artwork are reused.
+
+The **Audio-only** tab offers Melody, Balanced, and Moderate accents, plus an optional BPM override and a re-analysis button. Moderate accents combines estimated pitched events with selected rhythmic accents, limits chords to two gems and attacks to at least 125 ms apart, and caps rolling four-second density. These limits are playability safeguards, not a guarantee of musical quality or a particular player's ability.
+
+The model runs locally and audio is not uploaded. Full mixes do not reliably yield isolated instrument parts; synths, vocals, drums, bass and harmonics can be confused. Treat the result as an experimental electronic arrangement and review it in Moonscraper. This feature is not a claim of Songsterr-equivalent transcription accuracy. See [third-party notices](../THIRD_PARTY_NOTICES.md) for model attribution.
+
+```powershell
+.venv\Scripts\python -m chtabber convert "recording.m4a" -o "exports\recording.sng" --audio-mode moderate --audio-bpm 142 --no-metadata --no-lyrics
+```
+
+Omit `--audio-bpm` for an estimate. M4A/FLAC backing audio is transcoded to Ogg even with zero start padding. Pitch estimates are cached by audio content, so switching arrangements does not repeat inference. Inputs are limited to 20 minutes and 512 MB.
+
 Choose a guitar part, retrieve a backing MP3 from a selected YouTube recording (or supply local audio / select silent practice), and export:
 
 - `My Song.sng`: a SNGPKG v1 package containing the chart, audio, and metadata.

@@ -172,3 +172,92 @@ def test_pitched_vocal_only_input_can_export_without_fake_instrumental_part(tmp_
     song=load_song(path)
     result=export_song(path,tmp_path/'voice.sng',song=song,chart_vocals=True,track_id=0,silent=True)
     assert result.note_count == 1
+
+
+def _audio_fixture(path):
+    import numpy as np
+    sr=22050
+    samples=np.zeros(sr*4,dtype=np.float32)
+    for index,pitch in enumerate([60,64,67,64,60,64,67,72]):
+        start=round(index*.5*sr)
+        t=np.arange(round(.42*sr))/sr
+        frequency=440*2**((pitch-69)/12)
+        tone=(np.sin(2*np.pi*frequency*t)+.3*np.sin(4*np.pi*frequency*t))*np.exp(-t*7)*.5
+        samples[start:start+len(t)]=tone
+    with wave.open(str(path),'wb') as stream:
+        stream.setparams((1,2,sr,0,'NONE','not compressed'))
+        stream.writeframes((samples*32767).astype('<i2').tobytes())
+    return samples
+
+
+def test_audio_beat_estimate_follows_signal_and_accepts_override():
+    import numpy as np
+    from chtabber.audio_chart import audio_features
+    sr=22050
+    samples=np.zeros(sr*12,dtype=np.float32)
+    for start in np.arange(.1,12,.5):
+        index=round(start*sr);t=np.arange(min(2205,len(samples)-index))/sr
+        samples[index:index+len(t)]=np.sin(2*np.pi*440*t)*np.exp(-t*35)
+    inferred=audio_features(samples)
+    assert abs(inferred['bpm']-120)<1
+    assert abs(inferred['phase']-.1)<.04
+    assert audio_features(samples,142)['bpm']==142
+
+
+def test_audio_arrangement_is_bounded_and_does_not_fill_silent_gaps():
+    import numpy as np
+    from chtabber.audio_chart import arrange_estimates
+    raw=[{'startTimeSeconds':i*.025,'durationSeconds':.4,'pitchMidi':55+i%8,'amplitude':.75}
+         for i in range(400)]
+    raw.append({'startTimeSeconds':float('nan'),'durationSeconds':100,'pitchMidi':55,'amplitude':1})
+    times=np.arange(0,10,.01);rms=np.ones_like(times);rms[(times>2)&(times<3)]=0
+    features={'times':times,'rms':rms,'accents':[(i*.125,1.0) for i in range(80)]}
+    arranged,accents=arrange_estimates(raw,features,10,'moderate')
+    onsets=[t for t,chord in arranged]
+    assert all(b-a>=.125-1e-7 for a,b in zip(onsets,onsets[1:]))
+    assert max(sum(a<=b<a+4 for b in onsets) for a in onsets)<=26
+    assert all(len(chord)<=2 for t,chord in arranged)
+    assert not any(2.05<t<2.95 for t in onsets)
+
+
+def test_real_local_audio_model_import_and_cache(tmp_path,monkeypatch):
+    import hashlib
+    from pathlib import Path
+    from chtabber.audio_chart import transcribe_audio
+    if not (Path('node_modules/@spotify/basic-pitch/model/model.json').is_file()):
+        pytest.skip('Run npm install to install the local Basic Pitch model')
+    path=tmp_path/'test.wav';_audio_fixture(path)
+    original=hashlib.sha256(path.read_bytes()).hexdigest()
+    cache=tmp_path/'cache'
+    first=transcribe_audio(path,bpm=120,mode='moderate',cache_dir=cache)
+    assert first.tracks[0].notes and first.source_info['transcription_model'].startswith('Spotify Basic Pitch')
+    assert any(abs(n.pitch-60)<=1 for n in first.tracks[0].notes)
+    monkeypatch.setattr('chtabber.audio_chart._model_notes',lambda *args:pytest.fail('Cached import repeated inference'))
+    second=transcribe_audio(path,bpm=120,mode='melody',cache_dir=cache)
+    assert second.source_info['audio_arrangement']=='melody'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()==original
+
+
+def test_m4a_audio_input_is_transcoded_even_without_start_padding(tmp_path):
+    from test_conversion import read_sng
+    wav=tmp_path/'fixture.wav';_audio_fixture(wav)
+    m4a=tmp_path/'fixture.m4a'
+    subprocess.run([ffmpeg_executable(),'-v','error','-i',str(wav),'-c:a','aac',str(m4a)],check=True)
+    original=m4a.read_bytes()
+    song=Song('Audio',tracks=[Track(1,'Synth',[Note(0,480,60)])],end_tick=3840,
+              source_info={'kind':'Audio'})
+    result=convert(m4a,tmp_path/'audio.sng',song=song,lead_in_seconds=0)
+    meta,files=read_sng(result.package)
+    assert files['song.ogg'].startswith(b'OggS') and 'song.m4a' not in files
+    assert m4a.read_bytes()==original
+
+
+def test_audio_import_rejects_silence_and_invalid_bpm_before_inference(tmp_path):
+    from chtabber.audio_chart import transcribe_audio
+    wav=tmp_path/'silent.wav'
+    with wave.open(str(wav),'wb') as stream:
+        stream.setparams((1,2,22050,0,'NONE','not compressed'));stream.writeframes(b'\x00\x00'*44100)
+    with pytest.raises(ValueError,match='BPM'):
+        transcribe_audio(wav,bpm=float('nan'))
+    with pytest.raises(ValueError,match='silent'):
+        transcribe_audio(wav)

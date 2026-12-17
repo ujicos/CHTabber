@@ -20,6 +20,7 @@ CHTabber provides a Windows desktop app and a command-line interface. It creates
 | `.gp` | Modern Guitar Pro 7/8 files through alphaTab |
 | `.gp5` | Guitar Pro 5 files, including ordinary repeats |
 | `.mid` / `.midi` | Musical MIDI type 0/1 with pitched instrument tracks |
+| `.m4a`, `.mp3`, `.wav`, `.ogg`, `.opus`, `.flac` | Experimental local audio-only transcription and playable electronic arrangement |
 | Backing audio | Local `.ogg`, `.opus`, `.mp3`, or `.wav`, or a selected YouTube recording |
 | Timed lyrics | Embedded score/MIDI lyrics, a local `.lrc` file, or matching synchronized lyrics when available |
 
@@ -28,6 +29,20 @@ Features include lead/rhythm merging, genre profiles, optional vocal-melody char
 Exact repeated passages reuse a common Expert fret pattern and inferred technique choices. Changed pitches, rhythms, and explicit source techniques remain separate; each occurrence keeps its own timing and sustain spacing.
 
 Beat lines follow the source BPM/meter by default; notes can correctly fall between them. The optional **Compact doubles for lower-octave repeats** setting (`--octave-doubles`) authors adjacent two-fret shapes for matching melodies repeated an octave or two lower. This is a gameplay arrangement choice, not a claim that extra voices exist in the source tab.
+
+### Audio-only experiment
+
+Import a recording with **Browse**, using the **Audio-only** tab to choose **Melody**, **Balanced**, or **Moderate accents**. The latter adds selected rhythmic accents while limiting the result to two-note chords, at least 125 ms between attacks, and at most 26 attacks in a rolling four-second window. These limits reduce physical difficulty; they do not guarantee a good-feeling chart.
+
+Spotify's pretrained [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs locally using the model bundled with its npm package. Your audio is not uploaded. This third-party model was not made or trained by CHTabber. It works best on one instrument at a time; mixed electronic music can confuse synths, vocals, bass, drums and harmonics. Results are arrangements to review, not accurate guitar tabs or guaranteed stem separation. BPM is estimated and can be overridden; notes keep their detected attack timing rather than being forced onto beat lines. Embedded title, artist and cover art are reused when available.
+
+Run setup again after updating. First transcription can take a few minutes; subsequent arrangements reuse cached pitch estimates. Inputs are limited to 20 minutes / 512 MB.
+
+```powershell
+.venv\Scripts\python -m chtabber convert "song.m4a" -o "exports\song.sng" --audio-mode moderate --no-metadata --no-lyrics
+```
+
+The input recording automatically becomes the backing audio. Use `--audio-bpm 142` to override the estimate, or re-analyze it from the desktop tab. M4A/FLAC backing audio is converted to compatible Ogg.
 
 ## Quick start (Windows)
 

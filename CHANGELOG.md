@@ -2,6 +2,20 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.11.0
+
+Commit message: `feat(audio): generate playable electronic charts from local recordings`
+
+- Import M4A/MP3/WAV/OGG/Opus/FLAC with local Spotify Basic Pitch inference.
+- Add Melody, Balanced, and Moderate accents arrangements, BPM estimation/override, and density/chord limits.
+- Reuse original backing audio and embedded metadata/artwork; cache note estimates without uploading audio.
+- Add desktop audio-only controls, re-analysis, CLI options, source provenance, and compatible Ogg export.
+- Generate an experimental moderate-accent chart from the user-provided 2hollis — Bounce recording.
+- Keep repeated inferred pitches on a stable color across context/rest changes.
+- Validation: 194 non-GUI tests passed, including real local-model inference; the audio-only desktop import/export integration check passed. The Bounce package was independently parsed and checked for chord/density limits, sustain overlaps, and unchanged original audio.
+
+Audio-only transcription is experimental and cannot reliably separate instruments or guarantee faithful guitar tab transcription.
+
 ## 0.10.3
 
 Commit message: `fix(charting): restore musical beat lines and preserve electronic riff contours`
@@ -28,4 +42,4 @@ Commit message: `fix(charting): review Bigger Boat timing and chord voicings`
 - Store recording-specific timing corrections in chart provenance.
 - Initial wide-octave mapping was superseded by the more contextual voicing in 0.10.3.
 
-Versions 0.10.1–0.10.3 were prepared together as one pending working-tree update; the per-version messages above document those changes without rewriting older Git history.
+Versions 0.10.1–0.10.3 were prepared together and committed as `639873e`; the per-version messages above document those changes without rewriting older Git history.
