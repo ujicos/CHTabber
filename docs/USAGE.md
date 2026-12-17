@@ -8,6 +8,8 @@ Version 0.11.0 also imports local `.m4a`, `.mp3`, `.wav`, `.ogg`, `.opus`, and `
 
 The **Audio-only** tab offers Melody, Balanced, and Moderate accents, plus an optional BPM override and a re-analysis button. Moderate accents combines estimated pitched events with selected rhythmic accents, limits chords to two gems and attacks to at least 125 ms apart, and caps rolling four-second density. These limits are playability safeguards, not a guarantee of musical quality or a particular player's ability.
 
+Moderate accents retains measured audio attacks when neural pitch estimates drop out, using spectral pitch cues or explicit unpitched rhythm-band labels. It does not insert grid notes into silence. Best-sequence selection preserves compatible neighboring hits, and density thinning is distributed across crowded passages. Provenance distinguishes neural notes, nearby pitch context, spectral pitch accents and unpitched rhythm labels. The original spacing/chord/density limits remain in force.
+
 The model runs locally and audio is not uploaded. Full mixes do not reliably yield isolated instrument parts; synths, vocals, drums, bass and harmonics can be confused. Treat the result as an experimental electronic arrangement and review it in Moonscraper. This feature is not a claim of Songsterr-equivalent transcription accuracy. See [third-party notices](../THIRD_PARTY_NOTICES.md) for model attribution.
 
 ```powershell

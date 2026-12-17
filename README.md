@@ -36,6 +36,8 @@ Beat lines follow the source BPM/meter by default; notes can correctly fall betw
 
 Import a recording with **Browse**, using the **Audio-only** tab to choose **Melody**, **Balanced**, or **Moderate accents**. The latter adds selected rhythmic accents while limiting the result to two-note chords, at least 125 ms between attacks, and at most 26 attacks in a rolling four-second window. These limits reduce physical difficulty; they do not guarantee a good-feeling chart.
 
+Moderate accents also follows measured hits through gaps in neural pitch detection. Harmonic spectral estimates supply a tonal contour where available; unpitched hits use explicit rhythm-band gameplay labels. This keeps busy electronic passages from disappearing when the model is uncertain. Source diagnostics record those choices. Attack selection considers the full local sequence, and density thinning spreads removals rather than dropping the end of a burst into a pause.
+
 Spotify's pretrained [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs locally using the model bundled with its npm package. Your audio is not uploaded. This third-party model was not made or trained by CHTabber. It works best on one instrument at a time; mixed electronic music can confuse synths, vocals, bass, drums and harmonics. Results are arrangements to review, not accurate guitar tabs or guaranteed stem separation. BPM is estimated and can be overridden; notes keep their detected attack timing rather than being forced onto beat lines. Embedded title, artist and cover art are reused when available.
 
 Run setup again after updating. First transcription can take a few minutes; subsequent arrangements reuse cached pitch estimates. Inputs are limited to 20 minutes / 512 MB.

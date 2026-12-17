@@ -355,15 +355,16 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
     # independent contour repair rewrite the repeats again.
     repeated_ticks = {tick for family in repeated_passages(track, phrase_starts)
                       for occurrence in family for tick in occurrence}
-    if repeated_ticks:
-        colors = defaultdict(list)
-        for tick, lane, _ in assigned:
-            colors[tick].append(lane)
-        fixed = {tick: tuple(colors[tick]) for tick in repeated_ticks if len(colors[tick]) == 1}
-        planned = _repair_melodic_contours([(tick, source, tuple(colors[tick])) for tick, source, _ in planned],
-                                           signatures, fixed)
-        assigned = [(tick, lane, length) for tick, source, lanes in planned
-                    for (pitch, length), lane in zip(source.items(), lanes)]
+    colors = defaultdict(list)
+    for tick, lane, _ in assigned:
+        colors[tick].append(lane)
+    fixed = {tick: tuple(colors[tick]) for tick in repeated_ticks if len(colors[tick]) == 1}
+    # Final attack assignment can shift a color after a register jump. Recheck
+    # all melodic connections, including audio passages without exact repeats.
+    planned = _repair_melodic_contours([(tick, source, tuple(colors[tick])) for tick, source, _ in planned],
+                                       signatures, fixed)
+    assigned = [(tick, lane, length) for tick, source, lanes in planned
+                for (pitch, length), lane in zip(source.items(), lanes)]
     # Repeated colors may occupy different lanes now. Rebuild their pitch lookup
     # before clipping each occurrence against its own following attacks.
     source_by_tick = {tick: source for tick, source, _ in planned}

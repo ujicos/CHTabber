@@ -2,6 +2,18 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.11.2
+
+Commit message: `fix(audio): retain rhythmic attacks when pitch estimates drop out`
+
+- Keep measured electronic accents through neural pitch gaps, using harmonic spectral cues or explicit rhythm-band gameplay labels.
+- Replace greedy last-note replacement with best-compatible-sequence selection, preserving clear neighboring attacks.
+- Spread density thinning across busy windows instead of creating burst-end pauses.
+- Recheck melodic contours after final color assignment, including audio passages without exact repeats.
+- Preserve the existing two-gem, 125 ms minimum spacing, and 26-attacks/four-second limits; record fallback origins in provenance.
+- Rebuild Bounce with 601 Expert attacks versus 377 previously; the previously sparse 1:00–1:30 passage now has 137 attacks versus 36.
+- Validation: 203 non-GUI tests and the audio-only desktop export check passed. Independent package decoding confirms 601 attacks, maximum two-note chords, 125 ms minimum spacing, a peak of 26 attacks/four seconds, no sustain overlaps on any difficulty, and unchanged source audio.
+
 ## 0.11.1
 
 Commit message: `fix(charting): preserve voiced guitar movement and tied lyric timing`

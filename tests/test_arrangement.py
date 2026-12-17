@@ -273,3 +273,44 @@ def test_open_string_melody_and_mixed_voicings_keep_pitch_while_low_chugs_stay_o
     assert [lane for tick,lane,d in mapped if tick==0]==[7]
     assert len([lane for tick,lane,d in mapped if tick==720])==2
     assert source.notes[1].open and source.notes[3].open
+
+
+@pytest.mark.parametrize('confidence,origin',[(3.0,'spectral_pitch'),(0.0,'rhythm_band')])
+def test_moderate_audio_keeps_measured_accents_when_pitch_model_drops_out(confidence,origin):
+    import numpy as np
+    from chtabber.audio_chart import arrange_estimates
+    times=np.arange(0,5,.01);rms=np.ones_like(times);rms[(times>=2)&(times<2.5)]=0
+    accents=[(i*.25,1.0) for i in range(20)]
+    features={'times':times,'rms':rms,'accents':accents,
+        'tonal_pitch':np.full(len(times),64),'tonal_confidence':np.full(len(times),confidence),
+        'tonal_strength':np.ones(len(times)),'band_flux':np.ones((3,len(times)))}
+    raw=[{'startTimeSeconds':0,'durationSeconds':.2,'pitchMidi':60,'amplitude':.8}]
+    diagnostic={}
+    fuller,_=arrange_estimates(raw,features,5,'moderate',diagnostic)
+    sparse,_=arrange_estimates(raw,features,5,'balanced')
+    assert len(fuller)>len(sparse)*3
+    assert all(time in {t for t,w in accents} for time,chord in fuller)
+    assert any(3<=time<=4 for time,chord in fuller)
+    assert not any(2.05<time<2.45 for time,chord in fuller)
+    assert diagnostic['selected_attack_sources'][origin]>8
+
+
+def test_audio_selection_keeps_two_clear_hits_instead_of_one_later_estimate():
+    import numpy as np
+    from chtabber.audio_chart import arrange_estimates
+    raw=[{'startTimeSeconds':time,'durationSeconds':.08,'pitchMidi':60+i,'amplitude':amplitude}
+         for i,(time,amplitude) in enumerate([(0,.4),(.13,.6),(.19,.95),(.26,.6)])]
+    features={'times':np.arange(0,1,.01),'rms':np.ones(100),'accents':[]}
+    notes,_=arrange_estimates(raw,features,1,'moderate')
+    assert [time for time,chord in notes]==[0,.13,.26]
+
+
+def test_audio_density_thinning_spreads_removals_instead_of_creating_burst_end_pauses():
+    import numpy as np
+    from chtabber.audio_chart import arrange_estimates
+    raw=[{'startTimeSeconds':i*.125,'durationSeconds':.1,'pitchMidi':60,'amplitude':.6} for i in range(80)]
+    features={'times':np.arange(0,10,.01),'rms':np.ones(1000),'accents':[]}
+    notes,_=arrange_estimates(raw,features,10,'moderate')
+    times=[time for time,chord in notes]
+    assert max(b-a for a,b in zip(times,times[1:]))<=.375
+    assert max(sum(start<=t<start+4 for t in times) for start in times)<=26

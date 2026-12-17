@@ -4,6 +4,7 @@ Basic Pitch estimates pitched events. Signal analysis estimates beats/accents.
 The resulting electronic arrangement is not an instrument-separated guitar tab.
 """
 from collections import deque
+from bisect import bisect_right
 import hashlib
 import json
 import math
@@ -84,6 +85,10 @@ def audio_features(samples, bpm=None):
     from scipy import signal,ndimage
     hop = 220
     bands = [(40,220,.30),(220,2400,.50),(2400,10000,.20)]
+    pitches=np.arange(36,89)
+    harmonics=np.arange(1,6)
+    bins=np.rint((440*2**((pitches[:,None]-69)/12))*harmonics[None,:]/(SAMPLE_RATE/2048)).astype(int)
+    weights=1/np.sqrt(harmonics)
     # Analyze overlapping blocks, retaining only their central frames. Long
     # recordings must not allocate a full-song complex spectrogram in RAM.
     chunks=[]
@@ -95,14 +100,30 @@ def audio_features(samples, bpm=None):
         magnitude=np.abs(spectrum)
         logged=np.log1p(magnitude*300)
         change=np.maximum(0,np.diff(logged,axis=1,prepend=logged[:,:1]))
-        envelope=sum(weight*np.mean(change[(frequencies>=low)&(frequencies<high)],axis=0)
-                     for low,high,weight in bands)
+        band_flux=np.stack([np.mean(change[(frequencies>=low)&(frequencies<high)],axis=0) for low,high,weight in bands])
+        envelope=sum(weight*band_flux[i] for i,(low,high,weight) in enumerate(bands))
         rms=np.sqrt(np.mean(magnitude*magnitude,axis=0))
+        # Harmonic contrast can recover a tonal contour where the neural model
+        # misses distorted synths. Broadband percussion has little reliable
+        # contrast; it receives an explicit rhythm label instead of a claim of
+        # transcribed pitch.
+        contrast=np.maximum(0,logged[bins]-(logged[np.maximum(0,bins-2)]+logged[np.minimum(len(frequencies)-1,bins+2)])/2)
+        salience=np.sum(contrast*weights[None,:,None],axis=1)
+        best=np.argmax(salience,axis=0)
+        tonal_pitch=pitches[best]
+        tonal_strength=np.max(salience,axis=0)
+        tonal_confidence=tonal_strength/(np.median(salience,axis=0)+.05)
         retain=(times>=first/SAMPLE_RATE-1e-8)&(times<min(first+1500*hop,len(samples))/SAMPLE_RATE-1e-8)
-        chunks.append((times[retain],envelope[retain],rms[retain]))
+        chunks.append((times[retain],envelope[retain],rms[retain],tonal_pitch[retain],
+                       tonal_strength[retain],tonal_confidence[retain],band_flux[:,retain]))
     times=np.concatenate([part[0] for part in chunks])
     flux=np.concatenate([part[1] for part in chunks])
     rms=np.concatenate([part[2] for part in chunks])
+    tonal_pitch=ndimage.median_filter(np.concatenate([part[3] for part in chunks]),size=7)
+    tonal_strength=np.concatenate([part[4] for part in chunks])
+    tonal_confidence=np.concatenate([part[5] for part in chunks])
+    band_flux=np.concatenate([part[6] for part in chunks],axis=1)
+    band_flux=band_flux/np.maximum(np.percentile(band_flux,90,axis=1)[:,None],.01)
     flux = ndimage.gaussian_filter1d(flux,0.7)
     rate = SAMPLE_RATE/hop
     if bpm is None:
@@ -125,10 +146,12 @@ def audio_features(samples, bpm=None):
                                prominence=max(.008,float(np.percentile(flux,85))*.12),distance=9)
     accents = [(max(0,float(times[i])-.012),float(flux[i])) for i in peaks
                if rms[i] > max(1e-5,float(np.max(rms))*.015)]
-    return {'bpm':bpm,'phase':phase,'accents':accents,'times':times,'rms':rms}
+    return {'bpm':bpm,'phase':phase,'accents':accents,'times':times,'rms':rms,
+            'tonal_pitch':tonal_pitch,'tonal_strength':tonal_strength,
+            'tonal_confidence':tonal_confidence,'band_flux':band_flux}
 
 
-def arrange_estimates(raw, features, duration, mode='balanced'):
+def arrange_estimates(raw, features, duration, mode='balanced', diagnostics=None):
     """Thin estimates to bounded attacks; no fabricated notes in silent gaps."""
     import numpy as np
     if mode not in MODES:
@@ -152,7 +175,7 @@ def arrange_estimates(raw, features, duration, mode='balanced'):
     strength = dict(accents)
     candidate_times = {round(t,4) for t,d,p,a in estimates}
     if mode!='melody' and accents:
-        cutoff = float(np.percentile([w for t,w in accents],35 if mode=='moderate' else 60))
+        cutoff = float(np.percentile([w for t,w in accents],0 if mode=='moderate' else 60))
         candidate_times.update(round(t,4) for t,w in accents if w>=cutoff)
     candidates=[]
     for time in sorted(candidate_times):
@@ -163,15 +186,29 @@ def arrange_estimates(raw, features, duration, mode='balanced'):
         # explicit rhythmic accent, but never populate long unpitched gaps.
         active = [n for n in estimates if n[0]-.045<=time<=n[0]+n[1]-.015]
         rhythmic = False
+        origin='model'
         if not active and mode!='melody':
             active = [n for n in estimates if abs(n[0]-time)<.30]
+            rhythmic=True
+            origin='nearby_context'
+        if not active and mode=='moderate' and abs(nearest-time)<=.001 and 'tonal_pitch' in features:
+            probe=min(len(features['times'])-1,int(np.searchsorted(features['times'],time+.035)))
+            if features['tonal_confidence'][probe]>=1.6 and features['tonal_strength'][probe]>=.15:
+                pitch=int(features['tonal_pitch'][probe])
+                origin='spectral_pitch'
+            else:
+                band=int(np.argmax(features['band_flux'][:,probe]))
+                pitch=(43,60,69)[band]
+                origin='rhythm_band'
+            active=[(time,.08,pitch,.30)]
             rhythmic=True
         if not active:
             continue
         energy = float(np.interp(time,features['times'],features['rms']))
         if energy < max(1e-5,float(np.max(features['rms']))*.018):
             continue
-        active.sort(key=lambda n:(n[3]*(1.15 if 55<=n[2]<=84 else .85),n[2]),reverse=True)
+        active.sort(key=lambda n:(n[3]*(1.15 if 55<=n[2]<=84 else .85)
+                                 *(1.5 if abs(n[0]-time)<=.055 else 1),n[2]),reverse=True)
         main=active[0]
         chord=[main]
         if mode!='melody' and not rhythmic:
@@ -181,25 +218,53 @@ def arrange_estimates(raw, features, duration, mode='balanced'):
             if second:
                 chord.append(second)
         weight = main[3]+strength.get(nearest,0)*.4
-        candidates.append((time,weight,chord,rhythmic))
-    # Resolve near-duplicate estimates by confidence, not by moving attacks.
+        candidates.append((time,weight,chord,rhythmic,origin))
+    # Pick a complete compatible sequence. Greedily replacing the most recent
+    # attack could discard two clear neighboring hits in favor of one slightly
+    # stronger model estimate, making busy music much too sparse.
     minimum = {'melody':.17,'balanced':.15,'moderate':.125}[mode]
-    selected=[]
-    for item in candidates:
-        if selected and item[0]-selected[-1][0]<minimum:
-            if item[1]>selected[-1][1]:
-                selected[-1]=item
+    candidates.sort(key=lambda item:item[0])
+    times=[item[0] for item in candidates]
+    previous=[];best=[0.0];chosen=[]
+    for index,item in enumerate(candidates):
+        compatible=bisect_right(times,item[0]-minimum+1e-8,hi=index)-1
+        previous.append(compatible)
+        include=best[compatible+1]+1+min(1.0,item[1])
+        if include>best[-1]+1e-9:
+            best.append(include);chosen.append(True)
         else:
-            selected.append(item)
+            best.append(best[-1]);chosen.append(False)
+    selected=[];index=len(candidates)-1
+    while index>=0:
+        if chosen[index]:
+            selected.append(candidates[index]);index=previous[index]
+        else:
+            index-=1
+    selected.reverse()
+    # Thin crowded passages throughout their window instead of dropping the
+    # end of a burst into a manufactured pause. Preserve confident, isolated
+    # attacks; remove the weakest crowded attack first.
+    limit={'melody':18,'balanced':22,'moderate':26}[mode]
+    index=0
+    while index<len(selected):
+        finish=index
+        while finish+1<len(selected) and selected[finish+1][0]-selected[index][0]<4:
+            finish+=1
+        if finish-index+1>limit:
+            choices=range(max(1,index),min(finish+1,len(selected)-1))
+            victim=min(choices,key=lambda i:selected[i][1]*(selected[i+1][0]-selected[i-1][0]))
+            selected.pop(victim)
+            index=max(0,index-1)
+        else:
+            index+=1
     result=[]
     recent=deque()
     chord_times=deque()
     accents_kept=0
-    for time,weight,chord,rhythmic in selected:
+    origins={}
+    for time,weight,chord,rhythmic,origin in selected:
         while recent and time-recent[0]>=4:
             recent.popleft()
-        if len(recent)>=({'melody':18,'balanced':22,'moderate':26}[mode]):
-            continue
         while chord_times and time-chord_times[0]>=4:
             chord_times.popleft()
         if len(chord_times)>=4:
@@ -208,9 +273,13 @@ def arrange_estimates(raw, features, duration, mode='balanced'):
             chord_times.append(time)
         recent.append(time)
         accents_kept+=rhythmic
+        origins[origin]=origins.get(origin,0)+1
         result.append((time,[(n[2],max(.065,min(n[0]+n[1]-time,2.0))) for n in chord]))
     if not result:
         raise ValueError('The recording did not yield a playable pitched arrangement.')
+    if diagnostics is not None:
+        diagnostics.update({'candidate_attacks':len(candidates),'detected_accents':len(accents),
+                            'selected_attack_sources':origins,'arrangement_revision':2})
     return result,accents_kept
 
 
@@ -244,7 +313,8 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
         raw=_model_notes(samples,cache_file,progress)
     if progress:
         progress('Filtering inferred pitches into a playable electronic arrangement…')
-    events,accents=arrange_estimates(raw['notes'],features,duration,mode)
+    diagnostics={}
+    events,accents=arrange_estimates(raw['notes'],features,duration,mode,diagnostics)
     media=File(str(path),easy=True)
     tags=media.tags if media and media.tags else {}
     title=(tags.get('title') or [path.stem])[0]
@@ -263,6 +333,7 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
         'audio_arrangement':mode,'estimated_bpm':features['bpm'],'bpm_override':bpm,
         'beat_phase_seconds':features['phase'],'inferred_note_events':len(raw['notes']),
         'arranged_attacks':len(events),'rhythmic_accents':accents,'max_chord':2,
+        'arrangement_diagnostics':diagnostics,
         'min_attack_gap_seconds':{'melody':.17,'balanced':.15,'moderate':.125}[mode],
         'audio_tags':{key:(tags.get(key) or [''])[0] for key in ('album','date','genre')}}
     native=File(str(path))
@@ -279,4 +350,8 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
     song.warnings=[f'Experimental audio-only chart: local Basic Pitch estimates, {len(events)} arranged attacks; not an exact guitar transcription.',
         f'BPM {features["bpm"]:.1f} {"specified" if bpm else "estimated"}; review half/double-time and beat phase in Moonscraper. Audio attack times are preserved to tick rounding.',
         'Full mixes can confuse vocals, synths, bass and harmonics. Rhythmic accents and two-note chords are gameplay arrangement choices.']
+    if mode=='moderate':
+        sources=diagnostics['selected_attack_sources']
+        song.warnings.append(f'Moderate accents retained {sources.get("spectral_pitch",0)} spectral-pitch accents '
+            f'and {sources.get("rhythm_band",0)} unpitched rhythm labels through model gaps. These are gameplay choices, not additional neural transcription.')
     return song

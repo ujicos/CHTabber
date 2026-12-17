@@ -204,7 +204,9 @@ def test_repeated_audio_pitch_keeps_color_after_context_and_silence_changes():
             notes.append(Note(tick,duration,pitch));tick+=rng.choice([224,249,320,1200])
         track=Track(1,'Audio context',notes)
         mapped=map_notes(track,phrase_starts=list(range(0,23041,3840)))
-        assert not audit_mapping(track,mapped)['repeated_pitch_switches']
+        report=audit_mapping(track,mapped)
+        assert not report['repeated_pitch_switches']
+        assert report['avoidable_pitch_reversals']==0
 
 
 def test_nine_written_octave_voicings_remain_distinct_in_repeated_choruses():
