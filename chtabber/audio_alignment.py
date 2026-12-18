@@ -22,7 +22,7 @@ def reference_attacks(song, track_ids=None):
     return [(song.seconds_at(tick), tuple(sorted(pitches))) for tick, pitches in sorted(groups.items())]
 
 
-def estimate_offset(reference, inferred, duration, *, search_seconds=8, onset_times=None):
+def estimate_offset(reference, inferred, duration, *, search_seconds=30, onset_times=None):
     """Return a confidence-gated proposal, never mutate a chart.
 
     Separate attack subsets select and validate the offset. Section estimates
@@ -33,7 +33,8 @@ def estimate_offset(reference, inferred, duration, *, search_seconds=8, onset_ti
     from scipy.ndimage import gaussian_filter1d
     from scipy.signal import find_peaks
     result = {'status': 'uncertain', 'applied': False,
-              'method': 'Local Basic Pitch attack-pattern matching', 'offset_ms': 0}
+              'method': 'Local Basic Pitch attack-pattern matching', 'offset_ms': 0,
+              'search_seconds': search_seconds}
     if not math.isfinite(duration) or duration <= 0 or not math.isfinite(search_seconds) or not 0 < search_seconds <= 30:
         raise ValueError('Invalid alignment duration or search range.')
     reference = [(float(t), tuple(sorted(set(p)))) for t, p in reference

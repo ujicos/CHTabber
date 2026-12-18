@@ -301,12 +301,13 @@ def test_open_fretted_chord_is_one_open_attack():
 
 
 
-def test_backing_duration_is_preserved_when_the_score_finishes_earlier(tmp_path):
+@pytest.mark.parametrize('delay',[0,5000])
+def test_backing_duration_is_preserved_when_the_score_finishes_earlier(tmp_path,delay):
     audio=tmp_path/'long-backing.wav'
     with wave.open(str(audio),'wb') as stream:
         stream.setparams((1,2,8000,0,'NONE','not compressed'))
         stream.writeframes(b'\x01\x00'*8000*12)
     song=Song('Short score',tracks=[Track(1,'Guitar',[Note(0,240,60)])],end_tick=480)
-    result=convert('fixture.gp',tmp_path/'long.sng',song=song,audio=audio,lead_in_seconds=3)
-    assert int(result.metadata['song_length'])>=15000
+    result=convert('fixture.gp',tmp_path/'long.sng',song=song,audio=audio,lead_in_seconds=3,chart_offset_ms=delay)
+    assert int(result.metadata['song_length'])==15000
     assert (result.chart_folder/'song.ogg').is_file()

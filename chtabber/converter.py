@@ -250,7 +250,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     last_tick = max(n.tick + n.duration for n in track.notes)
     end_tick = max(t + length for t, _, length in notes) + 4 * 480
     lyric_end = max((item.end_tick or item.tick for item in song.lyrics), default=0)
-    seconds = song.seconds_at(max(last_tick, end_tick, lyric_end, song.end_tick + 4 * 480)) + 2
+    seconds = max(0, song.seconds_at(max(last_tick, end_tick, lyric_end, song.end_tick + 4 * 480)) + 2 + chart_offset_ms / 1000)
     if trim_end is not None:
         seconds = trim_end + padding_seconds
     elif audio and not silent:
@@ -265,7 +265,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         except (OSError, ValueError, MutagenError):
             pass
     metadata = {"name": title, "artist": artist, "charter": author_credit(author, tab_author), "diff_guitar": str(tier),
-                "song_length": str(round(seconds * 1000) + max(0, chart_offset_ms)),
+                "song_length": str(round(seconds * 1000)),
                 "preview_start_time": str(round(padding_seconds * 1000)), "delay": str(chart_offset_ms)}
     if tab_author:
         metadata['tab_author'] = text_value(tab_author)

@@ -2,6 +2,17 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.13.1
+
+Commit message: `fix(sync): handle music-video lead-ins and correct Endless Nights`
+
+- Rebuild Endless Nights against its selected Qw88w4iJD20 music-video recording, aligning the score after an 11.8-second lead-in and applying a measured 1.00035 tempo-time scale to reduce later drift.
+- Fit low-register attacks and check the lead/rhythm separately, with harmonic phrase comparisons across the recording. The pitch model also locates the lead-in in several sections but remains ambiguous overall; this is a local signal-reviewed correction, not an accepted automatic model match or a human gameplay verification.
+- Preserve all difficulty fret groups, identical decoded backing audio, artwork/credits, and 210 lyric events. Keep the older chart.
+- Expand automatic alignment search from eight to 30 seconds in each direction for future music-video imports, retaining the same conservative confidence checks.
+- Fix song-length calculation so a positive chart offset is not added a second time to the backing duration, avoiding an artificial empty ending with large offsets.
+- Validation: 224 non-GUI tests, including real model inference and a new 11.8-second lead-in regression, plus the desktop import/export check passed. Independent package decoding verifies unchanged fret groups across all four difficulties, no sustain overlaps, identical decoded backing, preserved lyrics with the corrected timing, a complete 269.952-second song length, and at most 1.04 ms serialization error against the intended recording map.
+
 ## 0.13.0
 
 Commit message: `feat(sync): align recording offsets with local pitch-pattern validation`

@@ -388,13 +388,14 @@ def _alignment_pattern(seed=42):
     return times,pitches,[(float(t),(int(p%12),)) for t,p in zip(times,pitches)]
 
 
-@pytest.mark.parametrize('delay',[.43,-.16,0])
+@pytest.mark.parametrize('delay',[.43,-.16,0,11.8])
 def test_pitch_alignment_recovers_offsets_with_independent_section_checks(delay):
     from chtabber.audio_alignment import estimate_offset
     times,pitches,reference=_alignment_pattern()
     raw=[{'startTimeSeconds':float(t+delay),'pitchMidi':int(p),'durationSeconds':.15,'amplitude':.8}
          for t,p in zip(times,pitches) if t+delay>=0]
-    report=estimate_offset(reference,raw,float(times[-1]+3))
+    report=estimate_offset(reference,raw,float(times[-1]+max(0,delay)+3))
+    assert report['search_seconds']==30
     assert report['status']==('aligned' if delay==0 else 'accepted')
     assert abs(report['offset_ms']-round(delay*1000))<=10
     assert report['section_agreement']==1 and not report['applied']
