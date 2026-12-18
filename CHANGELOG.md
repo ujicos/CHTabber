@@ -2,6 +2,16 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.13.2
+
+Commit message: `fix(sync): correct Steel Ball Run and reuse recording timing maps`
+
+- Rebuild Dance with STEEL BALL RUN against k0qrLDMu0bU. Keep 150 BPM through the intro fill, move the 130 BPM change from source tick 39360 to 42960, and apply a 383 ms initial recording offset. The resulting main-section notes arrive about 79 ms earlier than before.
+- The earlier AI pass correctly marked the chart uncertain and left its timing unchanged. This correction uses a bass-onset fit independently checked against lead, rhythm, and both piano parts; it is not a human gameplay verification.
+- Preserve Expert fret groups, identical decoded audio, credits/art, and all 103 lyric events. The older export remains available.
+- Save recording-specific tempo/offset maps locally and reuse them before new inference only when source notes, tempo map/revision, and recording SHA-256 match exactly. Manual offsets and matching Songsterr sync retain priority. Reject malformed/mismatched saved maps safely.
+- Validation: 226 non-GUI tests and the desktop import/export check passed. Additional saved-map tests cover exact recording/score binding, source immutability, malformed data, and export reuse without another model pass. Independent package decoding checks unchanged Expert fret groups, all four difficulties without sustain overlaps, identical decoded backing audio, retained lyrics, and the intended corrected tempo/offset map. Signal onset scores improve independently on lead (0.052 to 0.329), rhythm (0.043 to 0.351), and piano (0.025 to 0.338 left hand; 0.028 to 0.284 right hand).
+
 ## 0.13.1
 
 Commit message: `fix(sync): handle music-video lead-ins and correct Endless Nights`

@@ -1,3 +1,3 @@
 """CHTabber: musical notation to five-fret charts."""
 
-__version__ = "0.13.1"
+__version__ = "0.13.2"

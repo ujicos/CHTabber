@@ -120,7 +120,22 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
                 warnings.append("No Songsterr sync points for this recording: the tab tempo map is unverified against the backing audio. Check the starting offset and later tempo changes in Moonscraper.")
         kwargs["audio"] = download_mp3(youtube_url, cache or Path.cwd() / ".chtabber-cache" / "audio", progress)
         warnings.append(f"Backing MP3 retrieved from https://www.youtube.com/watch?v={video_id}.")
-    if auto_align and kwargs.get('audio') and not kwargs.get('silent') and song.source_info.get('kind')!='Audio':
+    profile_applied=False
+    if (auto_align and kwargs.get('audio') and not kwargs.get('silent') and
+            song.source_info.get('kind')!='Audio' and not song.source_info.get('sync_video_id') and
+            not kwargs.get('chart_offset_ms',0)):
+        from .timing_profiles import load_timing_profile
+        try:
+            saved=load_timing_profile(song,kwargs['audio'])
+        except (OSError,ValueError) as exc:
+            saved=None
+            warnings.append(f'Saved recording timing was not used: {exc}')
+        if saved is not None:
+            song,delay=saved
+            kwargs.update(chart_offset_ms=delay,score_lyrics_follow_offset=True)
+            profile_applied=True
+            warnings.append('Applied saved recording-specific tempo/offset correction; exact score and backing hashes match.')
+    if auto_align and not profile_applied and kwargs.get('audio') and not kwargs.get('silent') and song.source_info.get('kind')!='Audio':
         if song.source_info.get('sync_video_id'):
             warnings.append('AI alignment skipped: matching Songsterr measure sync is already applied.')
         elif kwargs.get('chart_offset_ms',0):

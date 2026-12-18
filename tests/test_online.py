@@ -293,3 +293,46 @@ def test_ai_alignment_never_overrides_uncertain_or_explicit_timing(tmp_path,monk
         auto_align=mode!='disabled',chart_offset_ms=-100 if mode=='manual' else 0)
     assert result.metadata['delay']==('-100' if mode=='manual' else '0')
     if mode=='uncertain':assert any('TIMING UNVERIFIED' in w for w in result.warnings)
+
+
+
+def test_saved_timing_profile_requires_exact_score_and_recording(tmp_path):
+    from chtabber.timing_profiles import save_timing_profile,load_timing_profile
+    song=Song('Timing',tracks=[Track(1,'Guitar',[Note(0,240,60),Note(1920,240,64)])],
+              tempos={0:400000,1920:461538},end_tick=3840)
+    corrected=copy.deepcopy(song);corrected.tempos={0:400000,2400:461538}
+    recording=tmp_path/'audio.wav';recording.write_bytes(b'first recording')
+    path=save_timing_profile(song,corrected,recording,383,cache_dir=tmp_path/'cache')
+    matched,delay=load_timing_profile(song,recording,cache_dir=tmp_path/'cache')
+    assert matched.tempos==corrected.tempos and delay==383
+    assert song.tempos=={0:400000,1920:461538} and song.source_info=={}
+    matched.tracks[0].notes[0].pitch=99
+    assert song.tracks[0].notes[0].pitch==60
+    changed=copy.deepcopy(song);changed.tracks[0].notes[0].pitch=61
+    assert load_timing_profile(changed,recording,cache_dir=tmp_path/'cache') is None
+    recording.write_bytes(b'different recording')
+    assert load_timing_profile(song,recording,cache_dir=tmp_path/'cache') is None
+    recording.write_bytes(b'first recording')
+    data=json.loads(path.read_text());data['tempos']=[[0,-1]];path.write_text(json.dumps(data))
+    with pytest.raises(ValueError,match='tempo value'):load_timing_profile(song,recording,cache_dir=tmp_path/'cache')
+    path.write_text('[1,2]')
+    with pytest.raises(ValueError,match='Invalid saved'):load_timing_profile(song,recording,cache_dir=tmp_path/'cache')
+
+
+def test_export_reuses_matching_recording_profile_without_neural_inference(tmp_path,monkeypatch):
+    from chtabber.timing_profiles import save_timing_profile
+    song=Song('Saved timing',tracks=[Track(1,'Guitar',[Note(0,240,60),Note(1920,240,64)])],
+              tempos={0:400000,1920:461538},end_tick=3840)
+    corrected=copy.deepcopy(song);corrected.tempos={0:400000,2400:461538}
+    audio=tmp_path/'audio.wav'
+    with wave.open(str(audio),'wb') as stream:
+        stream.setparams((1,2,8000,0,'NONE','not compressed'));stream.writeframes(b'\x01\x00'*8000)
+    monkeypatch.chdir(tmp_path)
+    save_timing_profile(song,corrected,audio,383)
+    monkeypatch.setattr('chtabber.audio_alignment.align_recording',lambda *args,**kwargs:pytest.fail('Matching saved map must be reused'))
+    result=export_song('fixture.gp',tmp_path/'saved.sng',song=song,audio=audio,lead_in_seconds=0)
+    assert result.metadata['delay']=='383'
+    chart=(result.chart_folder/'notes.chart').read_text()
+    assert '2400 = B 130000' in chart and '1920 = B' not in chart
+    source=json.loads((result.chart_folder/'chtabber-source.json').read_text())['source']
+    assert source['saved_timing_profile']['applied'] and source['recording_sync']=='local_signal_review'
