@@ -147,11 +147,20 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
                     (kwargs.get('track_id'),kwargs.get('rhythm_track_id')) if value is not None],progress=progress)
             except (ValueError,OSError) as exc:
                 report={'status':'unavailable','applied':False,'offset_ms':0,'reason':str(exc)}
+            unaligned=song
             song,delay=apply_alignment(song,report)
             kwargs['chart_offset_ms']=delay
             kwargs['score_lyrics_follow_offset']=bool(delay)
             if report['status']=='accepted':
-                warnings.append(f'AI audio alignment applied {delay:+d} ms from independent note-pattern checks. Review the result in Moonscraper.')
+                if song.source_info['audio_alignment'].get('tempo_map_applied'):
+                    from .timing_profiles import save_timing_profile
+                    try:
+                        save_timing_profile(unaligned,song,kwargs['audio'],delay)
+                    except (OSError,ValueError) as exc:
+                        warnings.append(f'Timing correction applied, but its local cache could not be saved: {exc}')
+                    warnings.append(f'Automatic tempo-map correction applied with {delay:+d} ms recording offset; separate attack, pitch and section checks passed. Review playback in Moonscraper.')
+                else:
+                    warnings.append(f'AI audio alignment applied {delay:+d} ms from independent note-pattern checks. Review the result in Moonscraper.')
             elif report['status']=='aligned':
                 warnings.append('AI audio alignment: multiple sections support the current timing within 30 ms; no offset added.')
             else:

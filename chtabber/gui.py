@@ -253,7 +253,7 @@ class App:
         sync = ttk.Checkbutton(audio_page, text="Apply Songsterr measure sync when available", variable=self.use_sync)
         sync.grid(row=3, column=1, columnspan=2, sticky="w", pady=8)
         self.controls.append((sync, "normal"))
-        alignment = ttk.Checkbutton(audio_page, text='AI align audio when measure sync is unavailable (local analysis)', variable=self.auto_align)
+        alignment = ttk.Checkbutton(audio_page, text='AI align audio and tempo changes (when measure sync is unavailable)', variable=self.auto_align)
         alignment.grid(row=14, column=0, columnspan=3, sticky='w', pady=8)
         self.controls.append((alignment, 'normal'))
         self.field(audio_page, 4, "Or local audio", self.audio, self.browse_audio)

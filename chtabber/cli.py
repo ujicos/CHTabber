@@ -27,7 +27,7 @@ def main(argv=None):
     audio.add_argument("--youtube", help="Retrieve this YouTube recording as MP3")
     export.add_argument("--songsterr", help="Use metadata and recording choices from this link with a local input")
     export.add_argument("--no-sync", action="store_true", help="Skip Songsterr measure sync; AI alignment still runs unless --no-auto-align is also set")
-    export.add_argument('--no-auto-align', action='store_true', help='Disable local AI pitch-pattern alignment when recording measure sync is unavailable')
+    export.add_argument('--no-auto-align', action='store_true', help='Disable automatic recording-offset and tempo-map checks')
     export.add_argument("--merge-rhythm", type=int, help="Rhythm track ID to combine with the selected lead part")
     export.add_argument("--merge-mode", choices=("blend", "gaps", "layer"), default="blend", help="Follow a musical part per phrase (default), fill only lead gaps, or explicitly layer every part")
     export.add_argument("--lead-in-seconds", type=float, default=3.0, help="Shift chart and audio together to allow preparation (default: 3; 0 disables)")

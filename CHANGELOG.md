@@ -2,6 +2,17 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.14.0
+
+Commit message: `feat(sync): automatically validate and repair tempo maps`
+
+- Extend the default AI alignment pass: conflicting section timing now triggers a recording-based search for misplaced authored tempo changes, inconsistent half/double-time section rates, and small overall clock-rate drift.
+- Search nearby change positions and musically related rates; use separate bass/instrument parts or alternating attacks to select and validate changes. Independently verify pitch identity, wrong-key controls, competing repeated riffs, beginning/middle/ending residuals, and section regressions before applying a map.
+- Preserve source note ticks/pitches and manual/matching Songsterr sync priorities. Apply the accepted tempo map and offset together, retaining score/external-LRC timing behavior. Cache accepted maps for the exact score and recording.
+- Keep weak or ambiguous proposals unmodified and marked TIMING UNVERIFIED. This bounded pass does not guarantee repair of unwritten changes, pronounced rubato, different recording edits, or every inaccurate tab.
+- Recover Steel Ball Run's misplaced 130 BPM change automatically from its original score, without loading its saved correction: source tick 39360 moves to 42960 with a 382 ms offset. Independently recover Waltz Moore's two 75 BPM sections as 77.5 BPM with a 218 ms offset. Decline the low-confidence Endless Nights proposal.
+- Validation: 235 non-GUI tests and desktop import/export passed. New tests recover previously unseen change positions, half-time rate errors and clock drift; reject wrong-pitch recordings, repeated-riff aliases, unchanged maps and mismatched source proposals; and verify tempo-map export, zero/nonzero delay, source immutability and cached reuse. Direct checks against the original Steel Ball Run and Waltz Moore sources reuse local model estimates but bypass saved timing profiles.
+
 ## 0.13.2
 
 Commit message: `fix(sync): correct Steel Ball Run and reuse recording timing maps`

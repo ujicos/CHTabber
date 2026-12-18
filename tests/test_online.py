@@ -336,3 +336,29 @@ def test_export_reuses_matching_recording_profile_without_neural_inference(tmp_p
     assert '2400 = B 130000' in chart and '1920 = B' not in chart
     source=json.loads((result.chart_folder/'chtabber-source.json').read_text())['source']
     assert source['saved_timing_profile']['applied'] and source['recording_sync']=='local_signal_review'
+
+
+
+@pytest.mark.parametrize('delay',[0,200])
+def test_automatic_tempo_map_is_exported_and_cached_for_repeated_exports(tmp_path,monkeypatch,delay):
+    song=Song('Automatic map',tracks=[Track(1,'Guitar',[Note(0,240,60),Note(2400,240,64)])],
+              tempos={0:400000,480:500000},end_tick=3840)
+    backing=tmp_path/'audio.wav'
+    with wave.open(str(backing),'wb') as stream:
+        stream.setparams((1,2,8000,0,'NONE','not compressed'));stream.writeframes(b'\x01\x00'*8000)
+    monkeypatch.chdir(tmp_path)
+    report={'status':'accepted','applied':False,'offset_ms':delay,'reason':'Verified independent fixture',
+            'original_tempos':[[0,400000],[480,500000]],'corrected_tempos':[[0,400000],[1920,500000]]}
+    monkeypatch.setattr('chtabber.audio_alignment.align_recording',lambda *args,**kwargs:copy.deepcopy(report))
+    result=export_song('fixture.gp',tmp_path/'first.sng',song=song,audio=backing,lead_in_seconds=0)
+    chart=(result.chart_folder/'notes.chart').read_text()
+    assert '1920 = B 120000' in chart and '480 = B' not in chart
+    assert result.metadata['delay']==str(delay)
+    source=json.loads((result.chart_folder/'chtabber-source.json').read_text())['source']
+    assert source['audio_alignment']['tempo_map_applied'] and source['audio_alignment']['applied']
+    assert any('Automatic tempo-map correction applied' in w for w in result.warnings)
+    monkeypatch.setattr('chtabber.audio_alignment.align_recording',lambda *args,**kwargs:pytest.fail('Accepted map must be cached'))
+    repeated=export_song('fixture.gp',tmp_path/'second.sng',song=song,audio=backing,lead_in_seconds=0)
+    assert repeated.metadata['delay']==str(delay)
+    assert '1920 = B 120000' in (repeated.chart_folder/'notes.chart').read_text()
+    assert song.tempos=={0:400000,480:500000} and song.source_info=={}

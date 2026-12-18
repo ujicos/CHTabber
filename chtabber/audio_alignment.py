@@ -1,7 +1,7 @@
 """Conservative, local pretrained-pitch alignment of notation to a recording.
 
-This estimates a constant recording offset. It deliberately refuses ambiguous
-repetitions and inconsistent section offsets rather than claiming to fix drift.
+Constant offsets are checked first. Conflicting sections can trigger a bounded
+tempo-map search, which must pass independent recording checks before use.
 """
 import copy
 import hashlib
@@ -137,7 +137,7 @@ def align_recording(song, audio, *, track_ids=None, progress=None, cache_dir=Non
     cache.mkdir(parents=True,exist_ok=True)
     with path.open('rb') as stream:
         fingerprint=hashlib.file_digest(stream,'sha256').hexdigest()
-    report_cache=cache/(fingerprint+'-alignment-features-v1.json')
+    report_cache=cache/(fingerprint+'-alignment-features-v2.json')
     model_cache=cache/(fingerprint+'-basic-pitch-1.0.1.json')
     if progress:
         progress('Checking recording alignment with local pretrained pitch estimates…')
@@ -147,12 +147,23 @@ def align_recording(song, audio, *, track_ids=None, progress=None, cache_dir=Non
     else:
         samples=decode_audio(path)
         measured=audio_features(samples)
-        features={'duration':len(samples)/22050,'onsets':[t for t,w in measured['accents']]}
+        features={'duration':len(samples)/22050,'onsets':[t for t,w in measured['accents']],
+                  'accents':measured['accents']}
         raw=json.loads(model_cache.read_text(encoding='utf-8')) if model_cache.is_file() else _model_notes(samples,model_cache,progress)
         # Atomic cache publication; this contains feature timestamps, not audio.
         temporary=report_cache.with_suffix('.tmp')
         temporary.write_text(json.dumps(features),encoding='utf-8');temporary.replace(report_cache)
     result=estimate_offset(reference,raw['notes'],features['duration'],onset_times=features['onsets'])
+    if result['status']=='uncertain':
+        from .tempo_alignment import refine_tempo_map
+        if progress:
+            progress('Checking tempo-change positions and rates against the recording…')
+        proposal=refine_tempo_map(song,raw['notes'],features,result,track_ids,progress)
+        if proposal['status']=='accepted':
+            proposal['constant_offset_check']=result
+            result=proposal
+        else:
+            result['tempo_refinement']=proposal
     return {**result,'audio_sha256':fingerprint,'model':raw.get('model','Spotify Basic Pitch 1.0.1')}
 
 
@@ -161,6 +172,18 @@ def apply_alignment(song, report):
     target=copy.deepcopy(song)
     report=copy.deepcopy(report)
     delay=report['offset_ms'] if report['status']=='accepted' else 0
-    report['applied']=bool(delay)
+    changed=False
+    if report['status']=='accepted' and 'corrected_tempos' in report:
+        from .timing_profiles import _validate
+        if report.get('original_tempos')!=[list(pair) for pair in sorted(song.tempos.items())]:
+            raise ValueError('Proposed recording tempo map does not match this score.')
+        _validate({'offset_ms':delay,'tempos':report['corrected_tempos']},song)
+        corrected=dict(report['corrected_tempos'])
+        changed=corrected!=target.tempos
+        target.tempos=corrected
+    report['applied']=bool(delay or changed)
+    report['tempo_map_applied']=changed
     target.source_info['audio_alignment']=report
+    if changed:
+        target.source_info['timing_refinement']=report
     return target,delay

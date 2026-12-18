@@ -448,3 +448,77 @@ def test_real_neural_audio_alignment_uses_cached_estimates(tmp_path,monkeypatch)
     assert abs(report['offset_ms']-430)<=40
     monkeypatch.setattr('chtabber.audio_chart._model_notes',lambda *args:pytest.fail('Repeated inference on cached audio'))
     assert align_recording(source,path,cache_dir=tmp_path/'cache')['offset_ms']==report['offset_ms']
+
+
+
+def _tempo_alignment_fixture(kind='position',wrong_pitch=False,repeating=False):
+    import numpy as np
+    rng=np.random.default_rng(842)
+    if kind=='half':
+        original={0:400000,19200:821918,38400:400000}
+        corrected={0:400000,19200:800000,38400:400000};offset=.26
+    elif kind=='clock':
+        original={0:400000};corrected={0:401200};offset=.31
+    else:
+        original={0:400000,19200:500000}
+        corrected={0:400000,23040:500000};offset=.37
+    if kind=='unchanged':corrected=dict(original)
+    ticks=np.arange(0,115200,240) if repeating else np.r_[0,np.cumsum(rng.choice([240,360,480],size=315))]
+    ticks=ticks[ticks<115200]
+    pcs=np.arange(len(ticks))%4 if repeating else rng.choice([0,2,3,5,7,9,10],size=len(ticks))
+    bass=Track(2,'Bass',[Note(int(t),180,36+int(pc)) for t,pc in zip(ticks,pcs)],instrument=33)
+    lead=Track(1,'Lead',[Note(int(t+120),160,60+int((pc+5)%12)) for t,pc in zip(ticks,pcs)],instrument=30)
+    song=Song('Unknown fixture',tracks=[lead,bass],tempos=original,end_tick=115200)
+    def recording_seconds(tick):
+        seconds=0;positions=sorted(corrected)
+        for i,start in enumerate(positions):
+            if tick<=start:break
+            end=positions[i+1] if i+1<len(positions) else tick
+            seconds+=(min(tick,end)-start)*corrected[start]/480e6
+        return seconds+offset
+    raw=[];accents=[]
+    for track in song.tracks:
+        for note in track.notes:
+            t=recording_seconds(note.tick)
+            raw.append({'startTimeSeconds':t,'pitchMidi':note.pitch+(6 if wrong_pitch else 0),
+                        'durationSeconds':.15,'amplitude':.9})
+            accents.append((t,1.0))
+    features={'duration':recording_seconds(song.end_tick)+2,'accents':accents}
+    coarse={'peak_zscore':8,'offset_ms':round((offset-(.8 if kind=='position' else 0))*1000)}
+    return song,raw,features,coarse,corrected,offset
+
+
+@pytest.mark.parametrize('kind',['position','half','clock'])
+def test_tempo_search_recovers_unseen_change_positions_rates_and_clock_drift(kind):
+    from chtabber.tempo_alignment import refine_tempo_map
+    from chtabber.audio_alignment import apply_alignment
+    song,raw,features,coarse,expected,offset=_tempo_alignment_fixture(kind)
+    report=refine_tempo_map(song,raw,features,coarse,[1])
+    assert report['status']=='accepted',report
+    assert abs(report['offset_ms']-round(offset*1000))<=15
+    actual=dict(report['corrected_tempos'])
+    assert list(actual)==list(expected)
+    assert all(abs(actual[t]-v)<=110 for t,v in expected.items())
+    adapted,delay=apply_alignment(song,report)
+    assert adapted.tempos==actual and adapted.source_info['audio_alignment']['tempo_map_applied']
+    assert adapted.tracks==song.tracks and song.tempos!=actual
+    assert song.source_info=={}
+
+
+@pytest.mark.parametrize('kind,wrong_pitch,repeating',[
+    ('unchanged',False,False),('position',True,False),('position',False,True)])
+def test_tempo_search_refuses_unchanged_wrong_pitch_and_repeated_riff_aliases(kind,wrong_pitch,repeating):
+    from chtabber.tempo_alignment import refine_tempo_map
+    from chtabber.audio_alignment import apply_alignment
+    song,raw,features,coarse,expected,offset=_tempo_alignment_fixture(kind,wrong_pitch,repeating)
+    report=refine_tempo_map(song,raw,features,coarse,[1])
+    assert report['status']=='uncertain',report
+    result,delay=apply_alignment(song,report)
+    assert result.tempos==song.tempos and delay==0
+
+
+def test_tempo_map_application_refuses_a_proposal_for_another_score():
+    from chtabber.audio_alignment import apply_alignment
+    song=Song('Source',tracks=[Track(1,'Lead',[Note(0,240,60)])],end_tick=1920)
+    with pytest.raises(ValueError,match='does not match'):
+        apply_alignment(song,{'status':'accepted','offset_ms':0,'original_tempos':[[0,400000]],'corrected_tempos':[[0,600000]]})
