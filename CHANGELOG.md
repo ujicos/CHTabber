@@ -2,6 +2,17 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.12.1
+
+Commit message: `fix(sync): correct Waltz Moore timing and preserve backing duration`
+
+- Rebuild Waltz Moore against its selected recording: delay notes by 220 ms and correct both 75 BPM passages to 77.5 BPM. Its Songsterr revision has no recording sync points.
+- Preserve Expert fret groups, the decoded backing audio, artwork, author credit, and existing lyric text; retain the older export.
+- Record timing-review measurements and the selected recording in the rebuilt chart's provenance. Bass-onset fit improves 0.174 to 0.436, independently checked against lead (0.200 to 0.367) and rhythm (0.188 to 0.395). These signal scores are evidence of improved timing, not a gameplay guarantee.
+- Fix song-length metadata for all future exports so shorter scores cannot end audible backing prematurely. Confirmed trailing-silence trimming remains available.
+- Record YouTube recording IDs even without sync points; explain that an unsynced tab needs both offset and tempo-change review. Other songs' tempos are not automatically changed by this specific correction.
+- Validation: 208 non-GUI tests and the desktop import/export workflow passed. Independent package decoding verifies unchanged Expert fret groups, all four difficulties without sustain overlaps, identical decoded audio, 40 preserved lyric events, two 77.5 BPM sections, a 220 ms delay, and metadata covering the complete 251-second padded backing. Human gameplay review remains necessary.
+
 ## 0.12.0
 
 Commit message: `feat(audio): follow synth contours and validated repeated phrases`

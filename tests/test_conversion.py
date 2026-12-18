@@ -298,3 +298,15 @@ def test_open_source_notes_export_as_purple_lane_seven_and_have_visible_gap():
 def test_open_fretted_chord_is_one_open_attack():
     track = Track(1, "Guitar", [Note(0, 480, 40, open=True), Note(0, 480, 47), Note(0, 480, 52)])
     assert map_notes(track) == [(0, 7, 480)]
+
+
+
+def test_backing_duration_is_preserved_when_the_score_finishes_earlier(tmp_path):
+    audio=tmp_path/'long-backing.wav'
+    with wave.open(str(audio),'wb') as stream:
+        stream.setparams((1,2,8000,0,'NONE','not compressed'))
+        stream.writeframes(b'\x01\x00'*8000*12)
+    song=Song('Short score',tracks=[Track(1,'Guitar',[Note(0,240,60)])],end_tick=480)
+    result=convert('fixture.gp',tmp_path/'long.sng',song=song,audio=audio,lead_in_seconds=3)
+    assert int(result.metadata['song_length'])>=15000
+    assert (result.chart_folder/'song.ogg').is_file()

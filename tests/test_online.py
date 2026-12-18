@@ -232,3 +232,17 @@ def test_serialized_tempo_map_tracks_songsterr_anchors_without_drift():
             previous, bpm = position, new_bpm
         seconds += (tick - previous) / 480 * 60000 / bpm
         assert abs(seconds - expected) < 0.001
+
+
+
+def test_unsynced_recording_is_identified_and_warns_without_mutating_source(tmp_path,monkeypatch):
+    song=notation_song(info_fixture(),[(0,sample_part())]);original=copy.deepcopy(song)
+    backing=tmp_path/'cached.mp3';backing.write_bytes(b'test transport payload')
+    monkeypatch.setattr('chtabber.workflow.download_mp3',lambda *args:backing)
+    result=export_song('songsterr-42',tmp_path/'no-sync.sng',song=song,
+        info=SongsterrInfo(42,100,'Song','Artist',{},[Video('abcdefghijk','Recording')]),
+        youtube_url='https://www.youtube.com/watch?v=abcdefghijk',lead_in_seconds=0)
+    source=json.loads((result.chart_folder/'chtabber-source.json').read_text())['source']
+    assert source['backing_video_id']=='abcdefghijk' and source['recording_sync']=='unavailable'
+    assert any('starting offset and later tempo changes' in w for w in result.warnings)
+    assert song.source_info==original.source_info and song.tempos==original.tempos

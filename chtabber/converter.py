@@ -253,6 +253,17 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     seconds = song.seconds_at(max(last_tick, end_tick, lyric_end, song.end_tick + 4 * 480)) + 2
     if trim_end is not None:
         seconds = trim_end + padding_seconds
+    elif audio and not silent:
+        # A short/incomplete score must not make the game end audible backing
+        # prematurely. Only confirmed silence trimming may shorten the audio.
+        try:
+            from mutagen import File, MutagenError
+            media = File(str(audio))
+            duration = media.info.length if media is not None else None
+            if duration is not None and math.isfinite(duration) and duration > 0:
+                seconds = max(seconds, duration + padding_seconds)
+        except (OSError, ValueError, MutagenError):
+            pass
     metadata = {"name": title, "artist": artist, "charter": author_credit(author, tab_author), "diff_guitar": str(tier),
                 "song_length": str(round(seconds * 1000) + max(0, chart_offset_ms)),
                 "preview_start_time": str(round(padding_seconds * 1000)), "delay": str(chart_offset_ms)}

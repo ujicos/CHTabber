@@ -211,3 +211,6 @@ npm ci --ignore-scripts --no-audit --no-fund
 The tests cover imports, musical mapping, timing, techniques, difficulty reduction, audio processing, source credits, package integrity, and desktop workflows. Development dependencies include an independent chart parser for export verification. Desktop checks require a working Tcl/Tk environment.
 
 See [docs/USAGE.md](docs/USAGE.md) for the full settings reference, implementation details, and format/dependency links.
+
+
+When Songsterr supplies no sync points for your selected recording, the tool uses the score's tempo map and reports that its alignment is unverified. Check the initial offset and later tempo changes in Moonscraper: an offset alone cannot correct tempo drift. Export provenance retains the recording ID to make later review possible. Song-length metadata includes the backing audio, even when the score finishes earlier; only detected trailing silence is eligible for automatic trimming.

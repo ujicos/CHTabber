@@ -1,6 +1,7 @@
 """Shared online export orchestration for the desktop and command line."""
 from pathlib import Path
 import math
+import copy
 
 from .audio import download_mp3, youtube_id
 from .converter import convert
@@ -106,12 +107,16 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
             warnings.append(f"Album lookup unavailable: {exc}")
     if youtube_url and not kwargs.get("silent"):
         video_id = youtube_id(youtube_url)
+        song = copy.deepcopy(song)
+        song.source_info['backing_video_id'] = video_id
+        song.source_info['recording_sync'] = 'disabled' if not use_sync else 'unavailable'
         if use_sync and info:
             video = next((v for v in info.videos if v.id == video_id and v.points), None)
             if video:
                 song = sync_to_video(song, video)
+                song.source_info['recording_sync'] = 'songsterr'
             else:
-                warnings.append("No Songsterr sync points for this recording. Align the retrieved audio manually.")
+                warnings.append("No Songsterr sync points for this recording: the tab tempo map is unverified against the backing audio. Check the starting offset and later tempo changes in Moonscraper.")
         kwargs["audio"] = download_mp3(youtube_url, cache or Path.cwd() / ".chtabber-cache" / "audio", progress)
         warnings.append(f"Backing MP3 retrieved from https://www.youtube.com/watch?v={video_id}.")
     if auto_lyrics and kwargs.get("lyrics_enabled", True) and not kwargs.get("lyrics_file") and not song.lyrics:
