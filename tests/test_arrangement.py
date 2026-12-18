@@ -377,3 +377,73 @@ def test_synth_repeat_templates_require_harmonic_and_absolute_pitch_agreement():
     assert all(time<8 for time in tags)
     assert min(b[0]-a[0] for a,b in zip(copied,copied[1:]))>=.0545
     assert [(t,c) for t,c in copied if t>=8]==[(t,c) for t,c in events if t>=8]
+
+
+
+def _alignment_pattern(seed=42):
+    import numpy as np
+    rng=np.random.default_rng(seed)
+    times=np.cumsum(rng.choice([.17,.23,.37,.41],size=240))
+    pitches=rng.integers(48,83,len(times))
+    return times,pitches,[(float(t),(int(p%12),)) for t,p in zip(times,pitches)]
+
+
+@pytest.mark.parametrize('delay',[.43,-.16,0])
+def test_pitch_alignment_recovers_offsets_with_independent_section_checks(delay):
+    from chtabber.audio_alignment import estimate_offset
+    times,pitches,reference=_alignment_pattern()
+    raw=[{'startTimeSeconds':float(t+delay),'pitchMidi':int(p),'durationSeconds':.15,'amplitude':.8}
+         for t,p in zip(times,pitches) if t+delay>=0]
+    report=estimate_offset(reference,raw,float(times[-1]+3))
+    assert report['status']==('aligned' if delay==0 else 'accepted')
+    assert abs(report['offset_ms']-round(delay*1000))<=10
+    assert report['section_agreement']==1 and not report['applied']
+
+
+def test_pitch_alignment_refuses_drift_wrong_music_and_repeated_riff_aliases():
+    from chtabber.audio_alignment import estimate_offset
+    times,pitches,reference=_alignment_pattern()
+    raw=[{'startTimeSeconds':float(t*1.012+.2),'pitchMidi':int(p),'durationSeconds':.15,'amplitude':.8}
+         for t,p in zip(times,pitches)]
+    assert estimate_offset(reference,raw,float(times[-1]+3))['status']=='uncertain'
+    _,wrong,_=_alignment_pattern(123)
+    for item,pitch in zip(raw,wrong):item['pitchMidi']=int(pitch)
+    assert estimate_offset(reference,raw,float(times[-1]+3))['status']=='uncertain'
+    reference=[(i*.5,(0,)) for i in range(160)]
+    raw=[{'startTimeSeconds':i*.5+.2,'pitchMidi':60,'durationSeconds':.15,'amplitude':.8} for i in range(160)]
+    assert estimate_offset(reference,raw,83)['status']=='uncertain'
+
+
+def test_alignment_does_not_shift_mutable_input_or_apply_uncertain_proposals():
+    from chtabber.audio_alignment import apply_alignment
+    from chtabber.model import Lyric
+    original=Song('Fixture',tracks=[Track(1,'Guitar',[Note(0,240,60)])],lyrics=[Lyric(480,'word',720)])
+    changed,offset=apply_alignment(original,{'status':'accepted','offset_ms':200})
+    assert offset==200 and changed.source_info['audio_alignment']['applied']
+    assert original.lyrics[0].tick==480 and original.source_info=={}
+    assert changed.lyrics[0].tick==480
+    unchanged,offset=apply_alignment(original,{'status':'uncertain','offset_ms':900})
+    assert offset==0 and unchanged.lyrics[0].tick==480
+
+
+def test_real_neural_audio_alignment_uses_cached_estimates(tmp_path,monkeypatch):
+    import numpy as np
+    from chtabber.audio_alignment import align_recording
+    sr=22050;rng=np.random.default_rng(82)
+    starts=np.cumsum(rng.choice([.375,.5,.625],size=70));pitches=rng.integers(60,78,len(starts))
+    source=Song('Alignment fixture',tracks=[Track(1,'Synth',[Note(round(t*960),200,int(p)) for t,p in zip(starts,pitches)])],
+                end_tick=round((starts[-1]+1)*960))
+    samples=np.zeros(round((starts[-1]+2)*sr))
+    for start,pitch in zip(starts,pitches):
+        t=np.arange(round(.24*sr))/sr
+        envelope=np.minimum(t/.008,1)*np.minimum((.24-t)/.025,1)
+        tone=.5*envelope*np.sin(2*np.pi*440*2**((pitch-69)/12)*t)
+        index=round((start+.43)*sr);samples[index:index+len(tone)]+=tone
+    path=tmp_path/'alignment.wav'
+    with wave.open(str(path),'wb') as stream:
+        stream.setparams((1,2,sr,0,'NONE','not compressed'));stream.writeframes((samples*32767).astype('<i2').tobytes())
+    report=align_recording(source,path,cache_dir=tmp_path/'cache')
+    assert report['status']=='accepted',report
+    assert abs(report['offset_ms']-430)<=40
+    monkeypatch.setattr('chtabber.audio_chart._model_notes',lambda *args:pytest.fail('Repeated inference on cached audio'))
+    assert align_recording(source,path,cache_dir=tmp_path/'cache')['offset_ms']==report['offset_ms']

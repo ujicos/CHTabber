@@ -73,6 +73,7 @@ class App:
         self.merge = tk.BooleanVar(value=False)
         self.merge_mode = tk.StringVar(value="Follow musical part")
         self.use_sync = tk.BooleanVar(value=True)
+        self.auto_align = tk.BooleanVar(value=True)
         self.auto_metadata = tk.BooleanVar(value=True)
         self.album = tk.StringVar()
         self.year = tk.StringVar()
@@ -252,6 +253,9 @@ class App:
         sync = ttk.Checkbutton(audio_page, text="Apply Songsterr measure sync when available", variable=self.use_sync)
         sync.grid(row=3, column=1, columnspan=2, sticky="w", pady=8)
         self.controls.append((sync, "normal"))
+        alignment = ttk.Checkbutton(audio_page, text='AI align audio when measure sync is unavailable (local analysis)', variable=self.auto_align)
+        alignment.grid(row=14, column=0, columnspan=3, sticky='w', pady=8)
+        self.controls.append((alignment, 'normal'))
         self.field(audio_page, 4, "Or local audio", self.audio, self.browse_audio)
         silent = ttk.Checkbutton(audio_page, text="Use silent practice audio (no instrument sound)", variable=self.silent)
         silent.grid(row=5, column=1, columnspan=2, sticky="w", pady=(2, 10))
@@ -682,7 +686,7 @@ class App:
                           tab_author=self.tab_author.get().strip() or None,
                           max_chord=int(self.chord.get()), sustain_beats=float(self.sustain.get()), song=self.song,
                           rhythm_track_id=rhythm_id, info=self.info, youtube_url=self.youtube.get().strip(),
-                          use_sync=self.use_sync.get(), progress=self.progress.put)
+                          use_sync=self.use_sync.get(), auto_align=self.auto_align.get(), progress=self.progress.put)
             kwargs['sng_directory'] = self.sng_directory.get().strip() or None
             kwargs.update(bundle_video=self.bundle_video.get(),video_url=self.music_video_url.get().strip(),
                           video_file=self.music_video_file.get().strip() or None,

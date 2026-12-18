@@ -70,7 +70,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             chart_profile: str = 'auto', chart_vocals: bool = False, vocal_track_id: int | None = None,
             trim_silence: bool = False, tab_author: str | None = None, dense_beat_lines: bool = False,
             music_video: Path | str | None = None, video_offset_ms: int = 0, video_source_url: str = '',
-            octave_doubles: bool = False, progress=None) -> ConversionResult:
+            octave_doubles: bool = False, score_lyrics_follow_offset: bool = False, progress=None) -> ConversionResult:
     input_path, output = Path(input_path), Path(output)
     output = output_path(output, auto_version=auto_version, overwrite=overwrite)
     folder = output.with_suffix("")
@@ -104,7 +104,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             raise ValueError("Choose an existing timed LRC file smaller than 1 MB.")
         song = lrc_to_song(song, parse_lrc(path.read_text(encoding="utf-8-sig")), chart_offset_ms, lyric_offset_ms)
     elif song.lyrics:
-        song = adjust_score_lyrics(song, chart_offset_ms, lyric_offset_ms)
+        song = adjust_score_lyrics(song, 0 if score_lyrics_follow_offset else chart_offset_ms, lyric_offset_ms)
     candidates = [track for track in song.tracks if track.notes and not track.percussion]
     if not candidates and chart_vocals and song.vocal_tracks:
         from .model import Track

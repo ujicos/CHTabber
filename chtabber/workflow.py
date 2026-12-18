@@ -19,6 +19,7 @@ from .video import download_video,validate_video_offset,MAX_VIDEO_BYTES
 def export_song(source, output, *, song, info: SongsterrInfo | None = None,
                 youtube_url: str = "", use_sync: bool = True, cache: Path | None = None,
                 progress=None, auto_metadata: bool = False, auto_lyrics: bool = False,
+                auto_align: bool = True,
                 sng_directory: Path | str | None = None, bundle_video: bool = False,
                 video_url: str = '', video_file: Path | str | None = None, video_offset_ms: int = 0, **kwargs):
     output = Path(output)
@@ -119,6 +120,27 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
                 warnings.append("No Songsterr sync points for this recording: the tab tempo map is unverified against the backing audio. Check the starting offset and later tempo changes in Moonscraper.")
         kwargs["audio"] = download_mp3(youtube_url, cache or Path.cwd() / ".chtabber-cache" / "audio", progress)
         warnings.append(f"Backing MP3 retrieved from https://www.youtube.com/watch?v={video_id}.")
+    if auto_align and kwargs.get('audio') and not kwargs.get('silent') and song.source_info.get('kind')!='Audio':
+        if song.source_info.get('sync_video_id'):
+            warnings.append('AI alignment skipped: matching Songsterr measure sync is already applied.')
+        elif kwargs.get('chart_offset_ms',0):
+            warnings.append('AI alignment skipped: a manual chart offset is set. Clear it to estimate alignment automatically.')
+        else:
+            from .audio_alignment import align_recording, apply_alignment
+            try:
+                report=align_recording(song,kwargs['audio'],track_ids=[value for value in
+                    (kwargs.get('track_id'),kwargs.get('rhythm_track_id')) if value is not None],progress=progress)
+            except (ValueError,OSError) as exc:
+                report={'status':'unavailable','applied':False,'offset_ms':0,'reason':str(exc)}
+            song,delay=apply_alignment(song,report)
+            kwargs['chart_offset_ms']=delay
+            kwargs['score_lyrics_follow_offset']=bool(delay)
+            if report['status']=='accepted':
+                warnings.append(f'AI audio alignment applied {delay:+d} ms from independent note-pattern checks. Review the result in Moonscraper.')
+            elif report['status']=='aligned':
+                warnings.append('AI audio alignment: multiple sections support the current timing within 30 ms; no offset added.')
+            else:
+                warnings.insert(0,'TIMING UNVERIFIED: '+report['reason']+' No automatic offset was applied.')
     if auto_lyrics and kwargs.get("lyrics_enabled", True) and not kwargs.get("lyrics_file") and not song.lyrics:
         if progress:
             progress("Looking for synchronized lyrics…")
@@ -147,5 +169,6 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
     if sng_directory:
         result.package = deliver_package(result.package, sng_directory, overwrite=kwargs.get('overwrite', False))
         warnings.append(f'Exported .sng to {result.package.parent}. Editable files remain in {result.chart_folder}.')
-    result.warnings.extend(warnings)
+    timing_warnings=[warning for warning in warnings if warning.startswith('TIMING UNVERIFIED:')]
+    result.warnings=timing_warnings+result.warnings+[warning for warning in warnings if warning not in timing_warnings]
     return result

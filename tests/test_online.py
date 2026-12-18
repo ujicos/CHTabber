@@ -177,6 +177,7 @@ def test_failed_download_does_not_leave_partial_mp3(tmp_path, monkeypatch):
 
 
 def test_online_workflow_packages_download_and_sync(tmp_path, monkeypatch):
+    monkeypatch.setattr('chtabber.audio_alignment.align_recording',lambda *args,**kwargs:pytest.fail('Matching measure sync must not be overwritten'))
     info = info_fixture()
     song = notation_song(info, [(0, sample_part())])
     audio_file = tmp_path / "retrieved.mp3"
@@ -246,3 +247,49 @@ def test_unsynced_recording_is_identified_and_warns_without_mutating_source(tmp_
     assert source['backing_video_id']=='abcdefghijk' and source['recording_sync']=='unavailable'
     assert any('starting offset and later tempo changes' in w for w in result.warnings)
     assert song.source_info==original.source_info and song.tempos==original.tempos
+
+
+
+@pytest.mark.parametrize('external_lyrics',[False,True])
+@pytest.mark.parametrize('delay',[430,-160])
+def test_ai_alignment_applies_once_and_preserves_recording_relative_lyrics(tmp_path,monkeypatch,external_lyrics,delay):
+    import re
+    from chtabber.model import Lyric
+    song=Song('Aligned',tracks=[Track(1,'Guitar',[Note(0,240,60),Note(960,240,64)])],
+              lyrics=[] if external_lyrics else [Lyric(0,'word',240)],end_tick=1920)
+    audio=tmp_path/'recording.wav'
+    with wave.open(str(audio),'wb') as stream:
+        stream.setparams((1,2,8000,0,'NONE','not compressed'));stream.writeframes(b'\x01\x00'*32000)
+    monkeypatch.setattr('chtabber.audio_alignment.align_recording',lambda *args,**kwargs:
+        {'status':'accepted','applied':False,'offset_ms':delay,'reason':'Independent fixture evidence'})
+    options={}
+    if external_lyrics:
+        lrc=tmp_path/'words.lrc';lrc.write_text('[00:01.430]word');options['lyrics_file']=lrc
+    result=export_song('fixture.gp',tmp_path/'aligned.sng',song=song,audio=audio,**options)
+    assert result.metadata['delay']==str(delay)
+    chart=(result.chart_folder/'notes.chart').read_text()
+    assert 'Offset = 0' in chart and '2880 = N' in chart
+    lyric_tick=int(re.search(r'(\d+) = E "lyric word"',chart)[1])
+    # All relevant tempos are 120 BPM; compare the player's effective time.
+    assert lyric_tick/960+delay/1000==pytest.approx(4.430 if external_lyrics else 3+delay/1000,abs=.002)
+    source=json.loads((result.chart_folder/'chtabber-source.json').read_text())
+    assert source['source']['audio_alignment']['applied']
+    assert source['conversion']['chart_offset_ms']==delay
+    assert song.source_info=={} and (not song.lyrics or song.lyrics[0].tick==0)
+
+
+@pytest.mark.parametrize('mode',['uncertain','disabled','manual','audio_input'])
+def test_ai_alignment_never_overrides_uncertain_or_explicit_timing(tmp_path,monkeypatch,mode):
+    song=Song('Safe',tracks=[Track(1,'Guitar',[Note(0,240,60)])],end_tick=1920)
+    backing=tmp_path/'audio.wav'
+    with wave.open(str(backing),'wb') as stream:
+        stream.setparams((1,2,8000,0,'NONE','not compressed'));stream.writeframes(b'\x01\x00'*8000)
+    if mode=='audio_input':song.source_info['kind']='Audio'
+    def check(*args,**kwargs):
+        assert mode=='uncertain'
+        return {'status':'uncertain','applied':False,'offset_ms':900,'reason':'Ambiguous matching sections'}
+    monkeypatch.setattr('chtabber.audio_alignment.align_recording',check)
+    result=export_song('fixture.gp',tmp_path/'safe.sng',song=song,audio=backing,
+        auto_align=mode!='disabled',chart_offset_ms=-100 if mode=='manual' else 0)
+    assert result.metadata['delay']==('-100' if mode=='manual' else '0')
+    if mode=='uncertain':assert any('TIMING UNVERIFIED' in w for w in result.warnings)

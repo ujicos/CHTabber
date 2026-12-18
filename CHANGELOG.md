@@ -2,6 +2,18 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.13.0
+
+Commit message: `feat(sync): align recording offsets with local pitch-pattern validation`
+
+- Enable local pretrained Basic Pitch alignment for notation exports lacking matching Songsterr recording anchors. Add a desktop checkbox and `--no-auto-align` escape hatch.
+- Match pitched attack patterns across several sections, using separate attacks to select and validate a constant offset. Refine inferred onsets only to nearby measured transients.
+- Refuse weak matches, repeated-riff aliases, and inconsistent section offsets; place TIMING UNVERIFIED first in export results without applying the proposed correction. Confidence thresholds are heuristic, not calibrated probabilities.
+- Preserve explicit manual offsets, existing matching Songsterr sync, and audio-only timing. Keep the automatic offset in one INI delay field; score lyrics follow it while external LRC timestamps retain their recording positions, including negative offsets.
+- Cache local model output and feature timestamps by recording hash; record proposals, section checks, and whether the correction was applied in export provenance. No recording upload or new model training is involved.
+- This pass estimates constant offsets; it does not repair tempo drift. Waltz Moore's actual recording produces inconsistent/ambiguous section matches and is flagged without another guessed offset.
+- Validation: 222 non-GUI tests, including real local model inference on a generated recording with a known 430 ms offset, plus separate Moderate/Synth desktop import/export checks. The model-backed test recovers the offset within 40 ms and verifies cache reuse. Additional tests cover both offset signs, drift, wrong music, repeated-riff ambiguity, immutable source inputs, exact-once delay application, lyric timing, and manual/measure-sync opt-outs.
+
 ## 0.12.1
 
 Commit message: `fix(sync): correct Waltz Moore timing and preserve backing duration`

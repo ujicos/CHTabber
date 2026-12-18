@@ -51,7 +51,15 @@ def test_audio_only_desktop_import_selects_original_audio_and_arrangement(tmp_pa
         assert app.audio.get()==str(path) and app.chart_profile.get()=='Electronic / synth'
         assert app.album.get()=='Tagged album' and app.chord.get()==chord
         app.output.set(str(tmp_path/'generated.sng'))
+        assert app.auto_align.get()
+        app.auto_align.set(False)
+        from chtabber.workflow import export_song as real_export
+        def export_with_capture(*args,**kwargs):
+            captured['export_auto_align']=kwargs.get('auto_align')
+            return real_export(*args,**kwargs)
+        monkeypatch.setattr('chtabber.gui.export_song',export_with_capture)
         app.export();pump(lambda:(tmp_path/'generated.sng').is_file())
+        assert captured['export_auto_align'] is False
         meta,files=read_sng(tmp_path/'generated.sng')
         assert files['song.ogg'].startswith(b'OggS')
         assert json.loads(files['chtabber-source.json'])['source']['kind']=='Audio'
