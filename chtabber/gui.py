@@ -109,10 +109,10 @@ class App:
                   'Basic Pitch runs locally; your audio is not uploaded. First transcription can take a few minutes.\n'
                   'Full mixes confuse instruments and harmonics: this is a playable arrangement, not an exact tab.\n\n'
                   'Melody favors pitched events. Balanced adds selected accents.\n'
-                  'Moderate accents adds a little more rhythm while limiting chords and rapid bursts.\n'
+                  'Moderate accents limits rapid bursts. Synth follows harmonic changes with extreme Expert limits.\n'
                   'Estimated BPM can be half/double-time; enter an override and re-analyze if needed.',wraplength=750).grid(row=1,column=0,columnspan=3,sticky='w',pady=12)
         ttk.Label(audio_import_page,text='Arrangement').grid(row=2,column=0,sticky='w')
-        audio_style=ttk.Combobox(audio_import_page,textvariable=self.audio_import_mode,values=('Melody','Balanced','Moderate accents'),state='readonly')
+        audio_style=ttk.Combobox(audio_import_page,textvariable=self.audio_import_mode,values=('Melody','Balanced','Moderate accents','Synth (extreme Expert)'),state='readonly')
         audio_style.grid(row=2,column=1,columnspan=2,sticky='ew',pady=8)
         self.controls.append((audio_style,'readonly'))
         self.field(audio_import_page,3,'BPM override (optional)',self.audio_bpm)
@@ -428,7 +428,7 @@ class App:
             except ValueError:
                 self.set_status('Audio BPM must be a number, or blank for estimation.')
                 return
-            options={'audio_mode':{'Melody':'melody','Balanced':'balanced','Moderate accents':'moderate'}[self.audio_import_mode.get()],
+            options={'audio_mode':{'Melody':'melody','Balanced':'balanced','Moderate accents':'moderate','Synth (extreme Expert)':'synth'}[self.audio_import_mode.get()],
                      'audio_bpm':bpm,'progress':self.progress.put}
         self.song = None
         self.source = Path(path)
@@ -448,7 +448,7 @@ class App:
                 self.audio.set(str(path))
                 self.chart_profile.set('Electronic / synth')
                 self.hopo_mode.set('Game automatic')
-                self.chord.set('2')
+                self.chord.set('3' if song.source_info.get('audio_arrangement')=='synth' else '2')
                 self.silent.set(False)
                 tags=song.source_info.get('audio_tags',{})
                 self.album.set(tags.get('album',''))

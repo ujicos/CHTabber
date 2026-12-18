@@ -17,7 +17,7 @@ def main(argv=None):
     lookup.add_argument("link")
     export = sub.add_parser("convert", help="Create .sng plus an editable song folder")
     export.add_argument("input", help="Local Guitar Pro/MIDI/audio file or Songsterr URL")
-    export.add_argument('--audio-mode',choices=('melody','balanced','moderate'),default='balanced',help='Experimental audio-only arrangement; moderate adds selected rhythmic accents')
+    export.add_argument('--audio-mode',choices=('melody','balanced','moderate','synth'),default='balanced',help='Experimental audio-only arrangement; synth follows harmonic changes with extreme Expert limits; moderate adds rhythmic accents')
     export.add_argument('--audio-bpm',type=float,help='Override estimated BPM for an audio-only import')
     export.add_argument("-o", "--output", type=Path, required=True, help="Base .sng path; app version and collision counter are added unless --overwrite is used")
     export.add_argument("--track", type=int, help="Track ID from 'tracks'; defaults to a named guitar part or first pitched part")

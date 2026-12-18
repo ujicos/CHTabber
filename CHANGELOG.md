@@ -2,6 +2,17 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.12.0
+
+Commit message: `feat(audio): follow synth contours and validated repeated phrases`
+
+- Add Synth (extreme Expert) audio import in the desktop app and CLI, following harmonic pitch changes independently of drum hits.
+- Require neural-note and harmonic support for extra chord voices; add no drum-band fillers in Synth mode.
+- Validate similar audio phrases against absolute pitch support and copy fret patterns despite small timing differences.
+- Allow 55 ms attack spacing, up to three gems, and 48 attacks per four seconds; retain all slower import modes.
+- Rebuild Bounce with 1,025 Expert attacks and 1,066 gems. This remains below the requested 4,000 gems; no padding was added to meet a count.
+- Validation: 206 non-GUI tests plus separate Moderate and Synth desktop import/export checks passed. Independent package decoding verifies all four difficulties, no sustain overlaps, three consistent repeat families, embedded audio/art, unchanged source audio, 55.458 ms minimum Expert spacing and a peak of 40 attacks/four seconds. Synthetic signal tests check known pitch changes and silent rests. Full-mix transcription accuracy and subjective playability still require human review.
+
 ## 0.11.2
 
 Commit message: `fix(audio): retain rhythmic attacks when pitch estimates drop out`

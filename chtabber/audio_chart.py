@@ -18,7 +18,7 @@ from .audio import ffmpeg_executable
 from .model import Note, Song, Track, RESOLUTION
 
 AUDIO_INPUTS = {'.m4a','.mp3','.wav','.ogg','.opus','.flac'}
-MODES = {'melody','balanced','moderate'}
+MODES = {'melody','balanced','moderate','synth'}
 SAMPLE_RATE = 22050
 MAX_SECONDS = 1200
 
@@ -154,8 +154,8 @@ def audio_features(samples, bpm=None):
 def arrange_estimates(raw, features, duration, mode='balanced', diagnostics=None):
     """Thin estimates to bounded attacks; no fabricated notes in silent gaps."""
     import numpy as np
-    if mode not in MODES:
-        raise ValueError('Audio arrangement must be melody, balanced, or moderate.')
+    if mode not in {'melody','balanced','moderate'}:
+        raise ValueError('Use transcribe_audio for synth mode; this arranger supports melody, balanced, or moderate.')
     estimates=[]
     for item in raw:
         try:
@@ -287,7 +287,7 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
     from mutagen import File
     path=Path(path)
     if mode not in MODES:
-        raise ValueError('Audio arrangement must be melody, balanced, or moderate.')
+        raise ValueError('Audio arrangement must be melody, balanced, moderate, or synth.')
     if bpm is not None and (not isinstance(bpm,(int,float)) or not math.isfinite(bpm) or not 40<=bpm<=240):
         raise ValueError('Audio BPM must be between 40 and 240.')
     if not path.is_file() or path.suffix.lower() not in AUDIO_INPUTS or path.stat().st_size>512*1024*1024:
@@ -314,14 +314,25 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
     if progress:
         progress('Filtering inferred pitches into a playable electronic arrangement…')
     diagnostics={}
-    events,accents=arrange_estimates(raw['notes'],features,duration,mode,diagnostics)
+    patterns={}
+    if mode=='synth':
+        from .audio_synth import synth_features, synth_events, reuse_audio_phrases
+        harmonic=synth_features(samples,progress=progress)
+        events=synth_events(raw['notes'],harmonic,duration,diagnostics)
+        events,patterns=reuse_audio_phrases(events,harmonic,features['bpm'],features['phase'],diagnostics)
+        accents=0
+    else:
+        events,accents=arrange_estimates(raw['notes'],features,duration,mode,diagnostics)
+    diagnostics['final_attacks']=len(events)
+    diagnostics['final_gems']=sum(len(chord) for time,chord in events)
     media=File(str(path),easy=True)
     tags=media.tags if media and media.tags else {}
     title=(tags.get('title') or [path.stem])[0]
     artist=(tags.get('artist') or ['Unknown Artist'])[0]
     tempo=round(60_000_000/features['bpm'])
     scale=lambda seconds:round(seconds*RESOLUTION*1_000_000/tempo)
-    notes=[Note(scale(time),max(1,scale(length)),pitch) for time,chord in events for pitch,length in chord]
+    notes=[Note(scale(time),max(1,scale(length)),pitch,audio_pattern=patterns.get(round(time,7)))
+           for time,chord in events for pitch,length in chord]
     song=Song(title,artist,[Track(1,'Audio — synth / melody and selected accents',notes)],
               tempos={0:tempo},end_tick=scale(duration),preferred_track_id=1)
     origin=scale(features['phase'])
@@ -332,9 +343,9 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
         'transcription_model':raw.get('model','Spotify Basic Pitch 1.0.1'),
         'audio_arrangement':mode,'estimated_bpm':features['bpm'],'bpm_override':bpm,
         'beat_phase_seconds':features['phase'],'inferred_note_events':len(raw['notes']),
-        'arranged_attacks':len(events),'rhythmic_accents':accents,'max_chord':2,
+        'arranged_attacks':len(events),'rhythmic_accents':accents,'max_chord':3 if mode=='synth' else 2,
         'arrangement_diagnostics':diagnostics,
-        'min_attack_gap_seconds':{'melody':.17,'balanced':.15,'moderate':.125}[mode],
+        'min_attack_gap_seconds':{'melody':.17,'balanced':.15,'moderate':.125,'synth':.055}[mode],
         'audio_tags':{key:(tags.get(key) or [''])[0] for key in ('album','date','genre')}}
     native=File(str(path))
     cover=None
@@ -354,4 +365,7 @@ def transcribe_audio(path, *, mode='balanced', bpm=None, progress=None, cache_di
         sources=diagnostics['selected_attack_sources']
         song.warnings.append(f'Moderate accents retained {sources.get("spectral_pitch",0)} spectral-pitch accents '
             f'and {sources.get("rhythm_band",0)} unpitched rhythm labels through model gaps. These are gameplay choices, not additional neural transcription.')
+    if mode=='synth':
+        song.warnings[-1]='Full mixes can confuse synth fundamentals, vocals and harmonics. Synth mode adds no drum-band fillers; supported polyphony remains an estimate.'
+        song.warnings.append(f'Extreme Expert synth arrangement: 55 ms minimum spacing, up to three gems and 48 attacks per four seconds. {diagnostics["audio_repeat_families"]} harmonic repeat families reused. Review in Moonscraper; these limits do not guarantee playability.')
     return song

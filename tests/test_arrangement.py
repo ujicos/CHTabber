@@ -235,6 +235,10 @@ def test_real_local_audio_model_import_and_cache(tmp_path,monkeypatch):
     monkeypatch.setattr('chtabber.audio_chart._model_notes',lambda *args:pytest.fail('Cached import repeated inference'))
     second=transcribe_audio(path,bpm=120,mode='melody',cache_dir=cache)
     assert second.source_info['audio_arrangement']=='melody'
+    synth=transcribe_audio(path,bpm=120,mode='synth',cache_dir=cache)
+    assert synth.source_info['audio_arrangement']=='synth'
+    assert synth.source_info['arrangement_diagnostics']['drum_band_fillers']==0
+    assert synth.tracks[0].notes
     assert hashlib.sha256(path.read_bytes()).hexdigest()==original
 
 
@@ -314,3 +318,62 @@ def test_audio_density_thinning_spreads_removals_instead_of_creating_burst_end_p
     times=[time for time,chord in notes]
     assert max(b-a for a,b in zip(times,times[1:]))<=.375
     assert max(sum(start<=t<start+4 for t in times) for start in times)<=26
+
+
+
+def test_synth_analysis_tracks_fast_pitch_changes_without_filling_silence():
+    import numpy as np
+    from chtabber.audio_synth import synth_features, synth_events
+    sr=22050; times=np.arange(sr*8)/sr
+    pitches=60+(np.floor(times/.125).astype(int)%5)*2
+    wave=.3*np.sin(2*np.pi*np.cumsum(440*2**((pitches-69)/12))/sr)
+    wave[(times>=3)&(times<4)]=0
+    # Broadband clicks have no pitched note labels and cannot fill the rest.
+    wave[::sr//8]+=.2
+    features=synth_features(wave);diagnostic={}
+    events=synth_events([],features,8,diagnostic)
+    active=features['active'] & ~((features['times']>=2.95)&(features['times']<4.05))
+    expected=60+(np.floor(features['times'][active]/.125).astype(int)%5)*2
+    assert np.mean(features['path'][active]==expected)>.90
+    assert len(events)>45 and not any(3.2<t<3.8 for t,c in events)
+    assert min(b[0]-a[0] for a,b in zip(events,events[1:]))>=.055
+    assert max(sum(t<=s<t+4 for s,c in events) for t,c in events)<=48
+    assert diagnostic['drum_band_fillers']==0
+
+
+def test_audio_repeat_tags_copy_colors_despite_jitter_but_preserve_pitch_variations():
+    from chtabber.repeats import repeated_passages, reuse_fret_patterns
+    notes=[];mapped=[]
+    for occurrence in range(3):
+        for step in range(8):
+            tick=occurrence*4000+step*200+(step%2 if occurrence else 0)
+            pitch=60+step%4+(1 if occurrence==2 and step==3 else 0)
+            notes.append(Note(tick,100,pitch,audio_pattern=('phrase',occurrence,step)))
+            mapped.append((tick,(step+occurrence)%5,0))
+    track=Track(1,'Synth',notes)
+    families=repeated_passages(track)
+    assert any(len(group)==2 and len(group[0])==8 for group in families)
+    assert not any(any(t>=8000 for occurrence in group for t in occurrence) for group in families)
+    result=dict((t,l) for t,l,d in reuse_fret_patterns(track,mapped))
+    assert [result[n.tick] for n in notes[:8]]==[result[n.tick] for n in notes[8:16]]
+    assert [result[n.tick] for n in notes[16:]]==[(i+2)%5 for i in range(8)]
+
+
+def test_synth_repeat_templates_require_harmonic_and_absolute_pitch_agreement():
+    import numpy as np
+    from chtabber.audio_synth import synth_events, reuse_audio_phrases
+    times=np.arange(0,12.1,.01);pitches=np.arange(48,97)
+    path=60+2*(np.floor(times/.125).astype(int)%4)
+    path[times>=8]+=7
+    scores=np.full((49,len(times)),.01)
+    scores[path-48,np.arange(len(times))]=1
+    onset=np.zeros_like(times);onset[::12]=1
+    features={'times':times,'pitches':pitches,'path':path,'scores':scores,
+        'active':np.ones(len(times),bool),'confidence':np.full(len(times),6.),
+        'onset':onset,'onset_peaks':np.flatnonzero(onset)}
+    events=synth_events([],features,12.1);diagnostic={}
+    copied,tags=reuse_audio_phrases(events,features,120,0,diagnostic)
+    assert diagnostic['audio_repeat_families']>=1 and tags
+    assert all(time<8 for time in tags)
+    assert min(b[0]-a[0] for a,b in zip(copied,copied[1:]))>=.0545
+    assert [(t,c) for t,c in copied if t>=8]==[(t,c) for t,c in events if t>=8]

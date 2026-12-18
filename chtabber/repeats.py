@@ -44,7 +44,31 @@ def repeated_passages(track, boundaries=None, *, techniques=False):
             events.append((tick-origin, tuple(sorted(voices, key=repr))))
         key = starts[index+1]-origin, tuple(events)
         families[key].append(tuple(sorted(groups)))
-    return [occurrences for occurrences in families.values() if len(occurrences) > 1]
+    result = [occurrences for occurrences in families.values() if len(occurrences) > 1]
+    # Audio analysis validates these families against the harmonic recording.
+    # Keep local timing jitter, while requiring identical pitches at every step.
+    tagged = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for note in track.notes:
+        if note.audio_pattern is not None:
+            family, occurrence, step = note.audio_pattern
+            tagged[family][occurrence][step].append(note)
+    for occurrences in tagged.values():
+        candidates = defaultdict(list)
+        for steps in occurrences.values():
+            signature = []
+            ticks = []
+            for step, notes in sorted(steps.items()):
+                if len({n.tick for n in notes}) != 1:
+                    break
+                voices = [(n.pitch, n.open, n.palm_muted, n.compact_voicing) +
+                          ((n.hopo, n.tap, n.technique_override) if techniques else ()) for n in notes]
+                signature.append((step, tuple(sorted(voices, key=repr))))
+                ticks.append(notes[0].tick)
+            else:
+                if len(ticks) >= 4 and ticks == sorted(set(ticks)):
+                    candidates[tuple(signature)].append(tuple(ticks))
+        result.extend(group for group in candidates.values() if len(group) > 1 and group not in result)
+    return result
 
 
 def reuse_fret_patterns(track, mapped, boundaries=None):

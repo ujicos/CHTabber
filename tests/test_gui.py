@@ -18,7 +18,8 @@ from chtabber.metadata import MusicMetadata
 from PIL import Image
 
 
-def test_audio_only_desktop_import_selects_original_audio_and_arrangement(tmp_path,monkeypatch):
+@pytest.mark.parametrize('label,mode,chord',[('Moderate accents','moderate','2'),('Synth (extreme Expert)','synth','3')])
+def test_audio_only_desktop_import_selects_original_audio_and_arrangement(tmp_path,monkeypatch,label,mode,chord):
     import wave
     from test_conversion import read_sng
     path=tmp_path/'fixture.wav'
@@ -29,14 +30,14 @@ def test_audio_only_desktop_import_selects_original_audio_and_arrangement(tmp_pa
     def load_audio(value,**options):
         captured.update(options)
         return Song('Synth','Fixture',[Track(1,'Inferred melody',[Note(0,480,60),Note(480,480,64)])],
-                    end_tick=1920,source_info={'kind':'Audio','audio_tags':{'album':'Tagged album'}})
+                    end_tick=1920,source_info={'kind':'Audio','audio_arrangement':mode,'audio_tags':{'album':'Tagged album'}})
     monkeypatch.setattr('chtabber.gui.load_song',load_audio)
     try:
         root=tk.Tk()
     except tk.TclError:
         pytest.skip('Tk display unavailable')
     root.withdraw();app=App(root,preferences_path=tmp_path/'preferences.json')
-    app.audio_import_mode.set('Moderate accents');app.audio_bpm.set('142')
+    app.audio_import_mode.set(label);app.audio_bpm.set('142')
     app.auto_metadata.set(False);app.auto_lyrics.set(False);app.overwrite.set(True)
     def pump(predicate):
         deadline=time.monotonic()+10
@@ -46,9 +47,9 @@ def test_audio_only_desktop_import_selects_original_audio_and_arrangement(tmp_pa
     try:
         app.import_local(path)
         pump(lambda:app.song is not None)
-        assert captured['audio_mode']=='moderate' and captured['audio_bpm']==142
+        assert captured['audio_mode']==mode and captured['audio_bpm']==142
         assert app.audio.get()==str(path) and app.chart_profile.get()=='Electronic / synth'
-        assert app.album.get()=='Tagged album' and app.chord.get()=='2'
+        assert app.album.get()=='Tagged album' and app.chord.get()==chord
         app.output.set(str(tmp_path/'generated.sng'))
         app.export();pump(lambda:(tmp_path/'generated.sng').is_file())
         meta,files=read_sng(tmp_path/'generated.sng')

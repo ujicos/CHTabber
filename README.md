@@ -34,7 +34,11 @@ Beat lines follow the source BPM/meter by default; notes can correctly fall betw
 
 ### Audio-only experiment
 
-Import a recording with **Browse**, using the **Audio-only** tab to choose **Melody**, **Balanced**, or **Moderate accents**. The latter adds selected rhythmic accents while limiting the result to two-note chords, at least 125 ms between attacks, and at most 26 attacks in a rolling four-second window. These limits reduce physical difficulty; they do not guarantee a good-feeling chart.
+Import a recording with **Browse**, using the **Audio-only** tab to choose **Melody**, **Balanced**, or **Moderate accents**, or **Synth (extreme Expert)**. The latter adds selected rhythmic accents while limiting the result to two-note chords, at least 125 ms between attacks, and at most 26 attacks in a rolling four-second window. These limits reduce physical difficulty; they do not guarantee a good-feeling chart.
+
+**Synth (extreme Expert)** follows a harmonic pitch trajectory and its rearticulations, rather than adding drum hits for density. Additional chord voices require both neural-note and harmonic support. Similar phrases use a shared harmonic template only after pitch validation; their fret colors stay consistent despite small timing differences. This mode allows 55 ms attack spacing, three-note chords, and up to 48 attacks in four seconds: it can be extremely difficult. These limits do not guarantee human playability. Full-mix vocals and harmonics can still confuse the estimator, and repeated variants need review.
+
+Use `--audio-mode synth` in the CLI. A requested note count is not a transcription target: CHTabber does not pad charts to reach it. The current Bounce synth experiment has about 1,000 attacks, below the requested 4,000 gems; it is an estimate for editing rather than a verified transcription.
 
 Moderate accents also follows measured hits through gaps in neural pitch detection. Harmonic spectral estimates supply a tonal contour where available; unpitched hits use explicit rhythm-band gameplay labels. This keeps busy electronic passages from disappearing when the model is uncertain. Source diagnostics record those choices. Attack selection considers the full local sequence, and density thinning spreads removals rather than dropping the end of a burst into a pause.
 
