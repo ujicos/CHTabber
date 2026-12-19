@@ -101,6 +101,8 @@ The automatic merge also protects a lower-register melodic bridge when it is bra
 
 CLI examples: `--chart-profile technical`, `--chart-profile electronic`, `--chart-vocals --vocal-track 8`, and `--no-trim-silence`. Use `tracks` to list instrument and vocal part IDs.
 
+The Arrangement vocal selector lists every imported vocal part with its note count. Its status explains whether pitched vocal notes were loaded. Import warnings are visible in the main log. Use **Reload Songsterr tab** beside the selector after a failed/stale import; this re-imports the full score so vocal and instrumental parts share a timing map. Public vocal-only scores are supported. Save/publish changes in Songsterr before reloading; unsaved editor changes are not public revision data.
+
 ## Difficulties and intensity
 
 In **Difficulties**, automatic **Easy, Medium, and Hard** generation is enabled by default. Expert keeps its detailed notes and techniques unchanged. Lower parts are nested reductions of Expert, retaining actual attack timestamps rather than snapping audio timing to a grid. Beat-aligned attacks take priority over intervening notes, with additional spacing in seconds for fast tempos.
@@ -137,7 +139,7 @@ GP and MIDI contain musical instructions, not a recorded song. Silent practice i
 
 ## Songsterr recordings and sync
 
-Songsterr imports use the current public revision's artist, title, track notation, and linked recording choices. No Songsterr account or YouTube cookies are read. If Songsterr refuses access or changes its unofficial API, import a local Guitar Pro file and use a YouTube URL or local audio instead.
+Songsterr imports use the current public revision's artist, title, track notation, and linked recording choices. An explicit `/r12345` revision link loads that revision's metadata and notes, and refuses a mismatched server response. No Songsterr account or YouTube cookies are read. If Songsterr refuses access or changes its unofficial API, import a local Guitar Pro file and use a YouTube URL or local audio instead.
 
 With **Apply Songsterr measure sync** enabled, a selected linked recording's per-measure timestamps replace the score's tempo map. Recording pre-roll is included, so the first attack can begin after an intro in the video. Recordings with a matching measure count are listed first. Some recordings only supply measure starts; the final measure then continues at the preceding tempo, with a warning.
 

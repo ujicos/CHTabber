@@ -2,6 +2,16 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.14.1
+
+Commit message: `fix(import): preserve Songsterr revisions and vocal-part visibility`
+
+- Honor explicit `/r…` Songsterr revision links instead of always requesting the latest metadata; reject revision mismatches.
+- Load all flagged vocal parts on the same score timing map as the instruments, retain pitched notes with lyric import disabled, and support vocal-only Songsterr scores. Failed vocal downloads remain visible while other available parts can load.
+- Display vocal note counts/status and a Reload Songsterr tab action beside the Arrangement vocal selector. Show score-import warnings in the desktop log instead of discarding them after metadata import. Enable vocal charting automatically for vocal-only scores.
+- Verified the linked PBC revision 11189180 through the real desktop import callback: vocal part 5 appears with 696 pitched notes. A fresh import already read these notes before this change; the user's empty selector was not reproduced. The update addresses stale/failed-import visibility, reload recovery, and exact revision selection.
+- Validation: 239 non-GUI tests plus separate desktop checks for failed-vocal reload recovery, vocal-only selection, and existing Songsterr import/merge/audio export. A live import confirms the exact revision and 696-note vocal selector. Regression tests cover revision pinning/mismatch rejection, multiple vocal tracks with a partial failure, vocals without lyrics, and vocal-only conversion.
+
 ## 0.14.0
 
 Commit message: `feat(sync): automatically validate and repair tempo maps`

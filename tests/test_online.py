@@ -362,3 +362,47 @@ def test_automatic_tempo_map_is_exported_and_cached_for_repeated_exports(tmp_pat
     assert repeated.metadata['delay']==str(delay)
     assert '1920 = B 120000' in (repeated.chart_folder/'notes.chart').read_text()
     assert song.tempos=={0:400000,480:500000} and song.source_info=={}
+
+
+
+def test_explicit_songsterr_revision_is_loaded_instead_of_latest(monkeypatch):
+    urls=[]
+    def client(url):
+        urls.append(url)
+        if 'video-points' in url:return []
+        if url.endswith('/42/99'):
+            return {'songId':42,'revisionId':99,'title':'Pinned vocals','tracks':[{'isVocalTrack':True}]}
+        return {'songId':42,'revisionId':100,'title':'Latest without vocals','tracks':[]}
+    monkeypatch.setattr('chtabber.songsterr.get_json',client)
+    info=fetch_info('https://www.songsterr.com/a/wsa/song-tab-s42/r99?open=editor')
+    assert info.revision_id==99 and info.data['tracks'][0]['isVocalTrack']
+    assert urls[0].endswith('/api/meta/42/99') and '/42/99/list' in urls[1]
+
+
+def test_wrong_requested_revision_is_not_silently_imported(monkeypatch):
+    monkeypatch.setattr('chtabber.songsterr.get_json',lambda url:{'revisionId':100,'title':'Wrong revision'})
+    with pytest.raises(ValueError,match='requested revision'):
+        fetch_info('https://www.songsterr.com/a/wsa/song-tab-s42/r99')
+
+
+def test_all_vocal_parts_load_even_if_one_fails_and_without_lyrics(monkeypatch):
+    info=info_fixture();info.data['tracks'] += [
+        {'name':'Unavailable vocals','isVocalTrack':True},{'name':'Backing vocals','isVocalTrack':True}]
+    def client(url):
+        if url.endswith('/2.json'):raise ValueError('Temporary vocal transport failure')
+        return sample_part('Backing vocals' if url.endswith('/3.json') else 'Guitar')
+    monkeypatch.setattr('chtabber.songsterr.get_json',client)
+    song=fetch_tab(info,include_lyrics=False)
+    assert len(song.tracks)==2 and [(t.id,t.role,len(t.notes)) for t in song.vocal_tracks]==[(4,'vocal',2)]
+    assert not song.lyrics
+    assert any('Temporary vocal transport failure' in warning for warning in song.warnings)
+
+
+def test_vocal_only_songsterr_score_can_be_imported_and_charted(tmp_path,monkeypatch):
+    from chtabber.converter import convert
+    info=info_fixture();info.data['tracks']=[{'name':'Vocals','isVocalTrack':True}]
+    monkeypatch.setattr('chtabber.songsterr.get_json',lambda url:sample_part('Vocals'))
+    song=fetch_tab(info)
+    assert not song.tracks and len(song.vocal_tracks[0].notes)==2
+    result=convert('songsterr-42',tmp_path/'vocals.sng',song=song,chart_vocals=True,silent=True)
+    assert result.note_count>0 and any('Chart vocals to guitar' in warning for warning in result.warnings)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chtabber"
-version = "0.14.0"
+version = "0.14.1"
 description = "Guitar-aware Guitar Pro, Songsterr, and MIDI conversion to editable Clone Hero charts and SNG packages"
 requires-python = ">=3.11"
 dependencies = ["mido==1.3.3", "PyGuitarPro==0.11", "yt-dlp[default]>=2026.12.12", "imageio-ffmpeg>=0.6,<1", "Pillow>=12,<14", "mutagen>=1.47,<2", "numpy>=2.3,<3", "scipy>=1.17,<2"]

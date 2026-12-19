@@ -80,13 +80,20 @@ def get_json(url: str):
 
 def fetch_info(link: str) -> SongsterrInfo:
     song_id = song_id_from_url(link)
-    data = get_json(f"{BASE}/api/meta/{song_id}")
+    parsed_link = urlparse(link if "://" in link else "https://" + link)
+    revision = re.search(r'/r(\d+)(?:/|$)', parsed_link.path)
+    requested = int(revision.group(1)) if revision else None
+    if requested is not None and requested<=0:
+        raise ValueError('The Songsterr revision ID must be positive.')
+    endpoint=f"{BASE}/api/meta/{song_id}" + (f'/{requested}' if requested is not None else '')
+    data = get_json(endpoint)
     if not isinstance(data, dict) or not data.get("revisionId") or not data.get("title"):
         raise ValueError("Songsterr did not return usable metadata. Its API may have changed; use a local Guitar Pro file.")
     if data.get("isRestricted") or data.get("isBlocked"):
         raise ValueError("This Songsterr tab is restricted. Import a Guitar Pro file you already have instead.")
+    if requested is not None and int(data['revisionId'])!=requested:
+        raise ValueError('Songsterr did not return the requested revision. Recheck the revision link.')
     info = SongsterrInfo(song_id, int(data["revisionId"]), str(data["title"]), str(data.get("artist") or "Unknown Artist"), data)
-    parsed_link = urlparse(link if "://" in link else "https://" + link)
     part = parse_qs(parsed_link.query).get("part", [None])[0]
     suffix = re.search(r"-s\d+t(\d+)(?:/|$)", parsed_link.path)
     if part is None and suffix:
@@ -221,36 +228,42 @@ def fetch_tab(info: SongsterrInfo, progress=None, include_lyrics=True) -> Song:
     if not image:
         raise ValueError("Songsterr supplied no notation location. Import a local Guitar Pro file instead.")
     parts = []
+    vocal_indices=set()
+    vocal_warnings=[]
     for index, track in enumerate(info.data.get("tracks") or []):
-        if track.get("isEmpty") or track.get("instrumentId") == 1024 or track.get("isVocalTrack"):
+        if track.get("isEmpty") or track.get("instrumentId") == 1024:
             continue
         if progress:
             progress(f"Reading Songsterr part {index + 1}: {track.get('name', 'Instrument')}…")
-        data = get_json(f"{CDN}/{info.song_id}/{info.revision_id}/{quote(str(image), safe='')}/{index}.json")
-        if not isinstance(data, dict):
-            raise ValueError("Unexpected Songsterr notation response.")
+        try:
+            data = get_json(f"{CDN}/{info.song_id}/{info.revision_id}/{quote(str(image), safe='')}/{index}.json")
+            if not isinstance(data, dict):
+                raise ValueError("Unexpected Songsterr notation response.")
+        except ValueError as exc:
+            if not track.get('isVocalTrack'):
+                raise
+            vocal_warnings.append(f"Vocal part {index+1} ({track.get('name') or 'Vocals'}) could not be imported: {exc}")
+            continue
         parts.append((index, data))
+        if track.get('isVocalTrack'):
+            vocal_indices.add(index)
     song = notation_song(info, parts)
-    if any(track.get('isVocalTrack') for track in info.data.get('tracks') or []):
+    song.warnings.extend(vocal_warnings)
+    song.vocal_tracks=[track for track in song.tracks if track.id-1 in vocal_indices]
+    song.tracks=[track for track in song.tracks if track.id-1 not in vocal_indices]
+    for track in song.vocal_tracks:
+        track.role='vocal'
+        if not track.notes:
+            song.warnings.append(f'Vocal part {track.name or track.id} contains no readable pitched notes.')
+    if include_lyrics:
         from .lyrics import score_lyrics
-        vocal = next((i for i, track in enumerate(info.data.get("tracks") or []) if track.get("isVocalTrack")), None)
-        if vocal is not None:
-            try:
-                data = get_json(f"{CDN}/{info.song_id}/{info.revision_id}/{quote(str(image), safe='')}/{vocal}.json")
-                if not isinstance(data, dict):
-                    raise ValueError("Unexpected Songsterr vocal notation response.")
-                song.lyrics = score_lyrics(data, song.measure_ticks) if include_lyrics else []
-                try:
-                    vocal_song = notation_song(info, [(vocal, data)])
-                    for track in vocal_song.tracks:
-                        track.role = 'vocal'
-                    song.vocal_tracks = vocal_song.tracks
-                except ValueError:
-                    song.warnings.append('Vocal lyrics are present but no pitched vocal notes could be read.')
-                if song.lyrics:
-                    song.warnings.append(f"Imported {len(song.lyrics)} lyric syllables using the score's vocal-beat timing; review alignment.")
-            except ValueError as exc:
-                song.warnings.append(f"Vocal lyrics could not be imported: {exc}")
+        for index,data in parts:
+            if index in vocal_indices and not song.lyrics:
+                song.lyrics=score_lyrics(data,song.measure_ticks)
+    if song.lyrics:
+        song.warnings.append(f"Imported {len(song.lyrics)} lyric syllables using the score's vocal-beat timing; review alignment.")
+    if song.vocal_tracks:
+        song.warnings.append(f'Imported {len(song.vocal_tracks)} vocal parts with {sum(len(t.notes) for t in song.vocal_tracks)} pitched notes.')
     return song
 
 

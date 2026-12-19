@@ -54,6 +54,7 @@ class App:
         self.overwrite = tk.BooleanVar(value=False)
         self.chart_profile = tk.StringVar(value='Automatic')
         self.chart_vocals = tk.BooleanVar(value=False)
+        self.vocal_status = tk.StringVar(value='Import a score to load vocal melodies.')
         self.trim_silence = tk.BooleanVar(value=True)
         self.dense_beat_lines = tk.BooleanVar(value=False)
         self.octave_doubles = tk.BooleanVar(value=False)
@@ -154,9 +155,16 @@ class App:
         vocals.grid(row=1, column=0, columnspan=3, sticky='w', pady=12)
         self.controls.append((vocals, 'normal'))
         ttk.Label(arrangement_page, text='Vocal melody').grid(row=2, column=0, sticky='w', pady=8)
-        self.vocal_choices = ttk.Combobox(arrangement_page, state='readonly')
-        self.vocal_choices.grid(row=2, column=1, columnspan=2, sticky='ew')
+        vocal_picker=ttk.Frame(arrangement_page)
+        vocal_picker.grid(row=2,column=1,columnspan=2,sticky='ew')
+        vocal_picker.columnconfigure(0,weight=1)
+        self.vocal_choices = ttk.Combobox(vocal_picker, state='readonly')
+        self.vocal_choices.grid(row=0, column=0, sticky='ew')
         self.controls.append((self.vocal_choices, 'readonly'))
+        reload_vocals=ttk.Button(vocal_picker,text='Reload Songsterr tab',command=self.reload_songsterr)
+        reload_vocals.grid(row=0,column=1,padx=(8,0))
+        self.controls.append((reload_vocals,'normal'))
+        ttk.Label(vocal_picker,textvariable=self.vocal_status,wraplength=580).grid(row=1,column=0,columnspan=2,sticky='w',pady=(4,0))
         ttk.Label(arrangement_page, text='Vocals require a pitched vocal part in the tab, GP, or MIDI.\n'
                   'Lyrics alone and a backing recording do not provide vocal note pitches.\n'
                   'Short breathing pauses stay empty. Gaps of two seconds or more use lead.\n\n'
@@ -472,7 +480,11 @@ class App:
         self.music_video_file.set('')
         self.video_offset.set('0')
         self.tab_author.set(song.source_info.get('tab_author', ''))
-        self.vocal_choices['values'] = [f'{t.id}. {t.name or "Vocal melody"}' for t in song.vocal_tracks if t.notes]
+        voices=[t for t in song.vocal_tracks if t.notes]
+        self.vocal_choices['values'] = [f'{t.id}. {t.name or "Vocal melody"} — {len(t.notes)} {"note" if len(t.notes)==1 else "notes"}' for t in voices]
+        note_count=sum(len(t.notes) for t in voices)
+        self.vocal_status.set(f'{len(voices)} vocal {"melody" if len(voices)==1 else "melodies"}, {note_count} {"note" if note_count==1 else "notes"} loaded.' if voices else
+                              'No pitched vocal melody loaded. Check import warnings or reload the Songsterr tab.')
         self.vocal_choices.set('')
         if self.vocal_choices['values']:
             self.vocal_choices.current(0)
@@ -495,6 +507,7 @@ class App:
         if not self.playable and song.vocal_tracks:
             from .model import Track
             self.playable = [Track(0, 'Instrumental fallback (empty)')]
+            self.chart_vocals.set(True)
         if not self.playable:
             self.song = None
             raise ValueError("No playable guitar parts were found.")
@@ -597,6 +610,14 @@ class App:
     def import_link(self):
         self.load_link(import_notes=True)
 
+    def reload_songsterr(self):
+        if not self.link.get().strip():
+            if self.info is None:
+                self.set_status('Paste a Songsterr link first, then reload its vocal parts.')
+                return
+            self.link.set(f'https://www.songsterr.com/a/wsa/tab-s{self.info.song_id}/r{self.info.revision_id}')
+        self.import_link()
+
     def lookup_info(self):
         self.load_link(import_notes=False)
 
@@ -622,7 +643,9 @@ class App:
                 self.output.set(str(Path.cwd() / "exports" / f"{filename}-CH.sng"))
             self.set_videos(info.videos)
             self.set_status(f"Loaded {info.artist} — {info.title}. {len(info.videos)} recording choices.\n"
-                            "Choose the correct recording in Audio & export.\n" + "\n".join(info.warnings))
+                            "Choose the correct recording in Audio & export.\n" +
+                            ((self.vocal_status.get()+'\n') if song else 'Metadata only; import the tab to reload its notes.\n')+
+                            "\n".join(song.warnings if song else info.warnings))
         self.run(job, done)
 
     def find_audio(self):

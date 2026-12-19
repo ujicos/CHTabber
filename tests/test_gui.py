@@ -258,3 +258,41 @@ def test_songsterr_gui_import_merge_and_mp3_export(tmp_path):
     finally:
         app.executor.shutdown(wait=True)
         root.destroy()
+
+
+
+def test_vocal_import_warnings_and_reload_are_visible_in_arrangement(tmp_path,monkeypatch):
+    root=tk.Tk();root.withdraw();app=App(root,preferences_path=tmp_path/'prefs.json')
+    info=SongsterrInfo(42,99,'Vocal test','Artist',{},[])
+    failed=Song('Vocal test',tracks=[Track(1,'Guitar',[Note(0,480,60)])],end_tick=1920,
+                warnings=['Vocal part could not be imported: temporary transport failure'])
+    ready=Song('Vocal test',tracks=failed.tracks,end_tick=1920,
+               vocal_tracks=[Track(5,'Vocals',[Note(480,240,64)],role='vocal')])
+    monkeypatch.setattr('chtabber.gui.fetch_info',lambda link:info)
+    songs=iter([failed,ready]);monkeypatch.setattr('chtabber.gui.fetch_tab',lambda *args:next(songs))
+    def pump(predicate):
+        deadline=time.monotonic()+10
+        while not predicate() and time.monotonic()<deadline:root.update();time.sleep(.01)
+        assert predicate()
+    try:
+        app.link.set('https://www.songsterr.com/a/wsa/song-tab-s42/r99')
+        app.import_link();pump(lambda:app.song is failed)
+        assert not app.vocal_choices['values']
+        assert 'temporary transport failure' in app.status.get('1.0','end')
+        assert 'No pitched vocal' in app.vocal_status.get()
+        app.reload_songsterr();pump(lambda:app.song is ready)
+        assert app.vocal_choices.current()==0 and 'Vocals' in app.vocal_choices.get()
+        assert '1 note' in app.vocal_choices.get() and '1 note loaded' in app.vocal_status.get()
+    finally:
+        app.executor.shutdown(wait=True);root.destroy()
+
+
+def test_vocal_only_desktop_selects_vocal_charting(tmp_path):
+    root=tk.Tk();root.withdraw();app=App(root,preferences_path=tmp_path/'prefs.json')
+    try:
+        song=Song('Vocals',vocal_tracks=[Track(5,'Voice',[Note(0,480,64)],role='vocal')],end_tick=1920)
+        app.set_song(song)
+        assert app.chart_vocals.get() and app.vocal_choices.current()==0
+        assert app.playable[0].id==0
+    finally:
+        app.executor.shutdown(wait=True);root.destroy()
