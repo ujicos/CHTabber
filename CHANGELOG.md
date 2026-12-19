@@ -2,11 +2,21 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.14.2
+
+Commit message: `fix(parts): make vocal melodies selectable as lead and rhythm`
+
+- Include pitched vocal parts in both main Lead guitar part and Rhythm part dropdowns, labeled [vocal melody], with the same IDs accepted by desktop/CLI export and merge validation.
+- Preserve guitar defaults; let vocal-only files select their actual vocal part, retaining compatibility with the older empty-fallback ID when vocal-phrase mode is used. Keep the Arrangement vocal selector synchronized when a vocal main part is chosen.
+- Interpret selected vocal notes as melody pitches so a source fret zero does not turn into a purple open guitar note. Include selected vocals in recording-alignment references; keep vocal parts out of bass-reference selection.
+- Keep the dedicated Chart vocals to guitar option for vocal-phrase priority and instrumental fallback. Ordinary vocal-as-part selection uses the chosen standard merge behavior.
+- Validation: 244 non-GUI tests passed, including vocal-as-main/second-part exports with and without start padding and preferred vocal ID zero. Desktop checks select and export vocals from both main lists, switch between vocal melodies, and retain vocal-only and existing Songsterr merge/export workflows. The actual PBC import now lists part 5, Vocals [vocal melody], with 696 notes in both main dropdowns. Source note timing and pitch data remain unchanged.
+
 ## 0.14.1
 
 Commit message: `fix(import): preserve Songsterr revisions and vocal-part visibility`
 
-- Honor explicit `/r…` Songsterr revision links instead of always requesting the latest metadata; reject revision mismatches.
+- Honor explicit `/râ€¦` Songsterr revision links instead of always requesting the latest metadata; reject revision mismatches.
 - Load all flagged vocal parts on the same score timing map as the instruments, retain pitched notes with lyric import disabled, and support vocal-only Songsterr scores. Failed vocal downloads remain visible while other available parts can load.
 - Display vocal note counts/status and a Reload Songsterr tab action beside the Arrangement vocal selector. Show score-import warnings in the desktop log instead of discarding them after metadata import. Enable vocal charting automatically for vocal-only scores.
 - Verified the linked PBC revision 11189180 through the real desktop import callback: vocal part 5 appears with 696 pitched notes. A fresh import already read these notes before this change; the user's empty selector was not reproduced. The update addresses stale/failed-import visibility, reload recovery, and exact revision selection.

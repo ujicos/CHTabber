@@ -124,6 +124,8 @@ def vocal_to_guitar(song, lead, *, vocal_track_id=None, pause_seconds=2.0):
 
 
 def interpret_track(track, profile):
+    if track.role=='vocal':
+        profile='pop'
     if profile in {'guitar', 'technical'}:
         from collections import defaultdict
         groups=defaultdict(list)

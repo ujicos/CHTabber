@@ -16,11 +16,12 @@ def refine_tempo_map(song, inferred, features, coarse, track_ids=None, progress=
     if coarse.get('peak_zscore',0)<3 or abs(coarse.get('offset_ms',0))>=29500:
         return {**result,'reason':'No reliable coarse recording match for tempo-map refinement.'}
     selected=set(track_ids or [])
-    playable=[t for t in song.tracks if not t.percussion and len({n.tick for n in t.notes})>=32]
+    from .model import playable_tracks
+    playable=[t for t in playable_tracks(song) if len({n.tick for n in t.notes})>=32]
     targets=[t for t in playable if not selected or t.id in selected]
     if not targets:
         return {**result,'reason':'Not enough selected pitched attacks for tempo-map verification.'}
-    bass=[t for t in playable if t not in targets and (t.instrument in range(32,40) or 'bass' in t.name.lower())]
+    bass=[t for t in playable if t.role!='vocal' and t not in targets and (t.instrument in range(32,40) or 'bass' in t.name.lower())]
     training=min(bass,key=lambda t:np.median([n.pitch for n in t.notes])) if bass else None
 
     def groups(tracks):

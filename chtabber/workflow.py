@@ -14,6 +14,7 @@ from .difficulty import validate_rating
 from .output import output_path, deliver_package
 from .arrangement import resolve_profile
 from .video import download_video,validate_video_offset,MAX_VIDEO_BYTES
+from .model import playable_tracks
 
 
 def export_song(source, output, *, song, info: SongsterrInfo | None = None,
@@ -62,17 +63,22 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
         raise ValueError("Merge style must be blend, gaps, or layer.")
     if not isinstance(offset, int) or abs(offset) > 60_000:
         raise ValueError("Chart offset must be whole milliseconds between -60000 and 60000.")
-    playable = [track for track in song.tracks if track.notes and not track.percussion]
-    if not playable and kwargs.get('chart_vocals') and song.vocal_tracks:
+    playable = playable_tracks(song)
+    if (kwargs.get('chart_vocals') and song.vocal_tracks and not any(t.notes and not t.percussion for t in song.tracks)
+            and not any(t.id==0 for t in playable)):
         from .model import Track
-        playable = [Track(0, 'Instrumental fallback (empty)')]
+        playable = [Track(0, 'Instrumental fallback (empty)')]+playable
     ids = {track.id for track in playable}
     for key in ("track_id", "rhythm_track_id"):
         if kwargs.get(key) is not None and kwargs[key] not in ids:
             raise ValueError(f"Track {kwargs[key]} is empty, percussion, or does not exist.")
     if kwargs.get("rhythm_track_id") is not None:
-        primary = kwargs.get("track_id") or song.preferred_track_id or next((t.id for t in playable if any(s in t.name.lower() for s in ("guitar", "lead"))),
-                                                 playable[0].id if playable else None)
+        primary = kwargs.get('track_id')
+        if primary is None:
+            primary = song.preferred_track_id
+        if primary is None:
+            primary = next((t.id for t in playable if t.role!='vocal' and any(s in t.name.lower() for s in ("guitar", "lead"))),
+                           next((t.id for t in playable if t.role!='vocal'),playable[0].id if playable else None))
         if primary == kwargs["rhythm_track_id"]:
             raise ValueError("Choose different lead and rhythm tracks.")
     warnings = []

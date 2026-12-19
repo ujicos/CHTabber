@@ -14,7 +14,8 @@ def reference_attacks(song, track_ids=None):
     """Union pitched attacks from the selected parts, without duplicate voices."""
     selected = set(track_ids or [])
     groups = {}
-    for track in song.tracks:
+    from .model import playable_tracks
+    for track in playable_tracks(song):
         if track.percussion or (selected and track.id not in selected):
             continue
         for note in track.notes:

@@ -229,6 +229,7 @@ class App:
         self.field(song_page, 2, "GP / GP5 / MIDI", self.input, self.browse_input, readonly=True)
         ttk.Label(song_page, text="Lead guitar part").grid(row=3, column=0, sticky="w", padx=(0, 16), pady=8)
         self.tracks = ttk.Combobox(song_page, state="readonly")
+        self.tracks.bind('<<ComboboxSelected>>',self.sync_main_vocal_choice)
         self.tracks.grid(row=3, column=1, columnspan=2, sticky="ew")
         self.controls.append((self.tracks, "readonly"))
         merge = ttk.Checkbutton(song_page, text="Merge lead + rhythm", variable=self.merge)
@@ -503,23 +504,24 @@ class App:
         self.metadata_choices.set("")
         self.art_preview.configure(image="", text="The cover will be embedded as album.jpg.")
         self.art_preview.image = None
-        self.playable = [t for t in song.tracks if t.notes and not t.percussion]
-        if not self.playable and song.vocal_tracks:
-            from .model import Track
-            self.playable = [Track(0, 'Instrumental fallback (empty)')]
+        from .model import playable_tracks
+        self.playable = playable_tracks(song)
+        if self.playable and all(t.role=='vocal' for t in self.playable):
             self.chart_vocals.set(True)
         if not self.playable:
             self.song = None
             raise ValueError("No playable guitar parts were found.")
-        labels = [f"{t.id}. {t.name} — {len(t.notes)} notes" for t in self.playable]
+        labels = [f"{t.id}. {t.name}{' [vocal melody]' if t.role=='vocal' else ''} — {len(t.notes)} notes" for t in self.playable]
         self.tracks["values"] = labels
         self.rhythm["values"] = labels
         preferred = next((i for i, t in enumerate(self.playable) if t.id == song.preferred_track_id), None)
         if preferred is None:
-            preferred = next((i for i, t in enumerate(self.playable) if "lead" in t.name.lower()), None)
+            preferred = next((i for i, t in enumerate(self.playable) if t.role!='vocal' and "lead" in t.name.lower()), None)
         if preferred is None:
-            preferred = next((i for i, t in enumerate(self.playable) if "guitar" in t.name.lower()), 0)
+            preferred = next((i for i, t in enumerate(self.playable) if t.role!='vocal' and "guitar" in t.name.lower()),
+                             next((i for i,t in enumerate(self.playable) if t.role!='vocal'),0))
         self.tracks.current(preferred)
+        self.sync_main_vocal_choice()
         secondary = next((i for i, t in enumerate(self.playable) if i != preferred and "rhythm" in t.name.lower()),
                          next((i for i in range(len(self.playable)) if i != preferred), preferred))
         self.rhythm.current(secondary)
@@ -529,6 +531,17 @@ class App:
                        and bool(uncovered_guitar_sections(song,self.playable[preferred],backing)))
         self.title.set(song.title)
         self.artist.set(song.artist)
+
+    def sync_main_vocal_choice(self, event=None):
+        index=self.tracks.current()
+        if not self.song or index<0 or index>=len(self.playable):
+            return
+        selected=self.playable[index]
+        if selected.role=='vocal':
+            voices=[track for track in self.song.vocal_tracks if track.notes]
+            match=next((i for i,track in enumerate(voices) if track.id==selected.id),None)
+            if match is not None:
+                self.vocal_choices.current(match)
 
     def show_art(self, path):
         from PIL import Image, ImageTk

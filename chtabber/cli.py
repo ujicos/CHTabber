@@ -101,7 +101,7 @@ def main(argv=None):
                 kind = " [percussion; unavailable]" if track.percussion else ""
                 print(f"{track.id:>3}  {track.name}: {len(track.notes)} notes{kind}")
             for track in song.vocal_tracks:
-                print(f'{track.id:>3}  {track.name}: {len(track.notes)} vocal notes [--vocal-track]')
+                print(f'{track.id:>3}  {track.name}: {len(track.notes)} vocal notes [--track / --merge-rhythm / --vocal-track]')
             for warning in song.warnings:
                 print(f"Note: {warning}")
         else:

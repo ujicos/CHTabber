@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 RESOLUTION = 480
 
@@ -29,6 +29,17 @@ class Track:
     percussion: bool = False
     role: str = "instrument"
     instrument: int | None = None
+
+
+def playable_tracks(song):
+    """Selectable instrument and vocal parts without duplicating source IDs."""
+    tracks=[track for track in song.tracks if track.notes and not track.percussion]
+    seen={track.id for track in tracks}
+    for voice in song.vocal_tracks:
+        if voice.notes and not voice.percussion and voice.id not in seen:
+            tracks.append(replace(voice,role='vocal'))
+            seen.add(voice.id)
+    return sorted(tracks,key=lambda track:track.id)
 
 
 @dataclass

@@ -9,7 +9,7 @@ import wave
 
 from .chart import author_credit, map_notes, render_chart, text_value
 from .importers import load_song
-from .model import Song
+from .model import Song, playable_tracks
 from .merge import merge_lead_rhythm,uncovered_guitar_sections
 from .sng import write_sng
 from .metadata import prepare_art
@@ -105,16 +105,18 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
         song = lrc_to_song(song, parse_lrc(path.read_text(encoding="utf-8-sig")), chart_offset_ms, lyric_offset_ms)
     elif song.lyrics:
         song = adjust_score_lyrics(song, 0 if score_lyrics_follow_offset else chart_offset_ms, lyric_offset_ms)
-    candidates = [track for track in song.tracks if track.notes and not track.percussion]
-    if not candidates and chart_vocals and song.vocal_tracks:
+    candidates = playable_tracks(song)
+    if (chart_vocals and song.vocal_tracks and not any(t.notes and not t.percussion for t in song.tracks)
+            and not any(t.id==0 for t in candidates)):
         from .model import Track
-        candidates = [Track(0, 'Instrumental fallback (empty)')]
+        candidates = [Track(0, 'Instrumental fallback (empty)')]+candidates
     if not candidates:
         raise ValueError("No pitched instrument notes available.")
     if track_id is None:
         # Prefer a named guitar part; leave the final choice visible in the GUI.
         track = next((t for t in candidates if t.id == song.preferred_track_id),
-                     next((t for t in candidates if any(s in t.name.lower() for s in ("guitar", "lead"))), candidates[0]))
+                     next((t for t in candidates if t.role!='vocal' and any(s in t.name.lower() for s in ("guitar", "lead"))),
+                          next((t for t in candidates if t.role!='vocal'),candidates[0])))
     else:
         track = next((t for t in candidates if t.id == track_id), None)
         if track is None:

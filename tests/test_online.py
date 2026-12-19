@@ -406,3 +406,30 @@ def test_vocal_only_songsterr_score_can_be_imported_and_charted(tmp_path,monkeyp
     assert not song.tracks and len(song.vocal_tracks[0].notes)==2
     result=convert('songsterr-42',tmp_path/'vocals.sng',song=song,chart_vocals=True,silent=True)
     assert result.note_count>0 and any('Chart vocals to guitar' in warning for warning in result.warnings)
+
+
+
+@pytest.mark.parametrize('vocal_as_main',[True,False])
+@pytest.mark.parametrize('padding',[0,3])
+def test_vocal_part_ids_can_be_selected_as_main_or_second_part(tmp_path,vocal_as_main,padding):
+    from chtabber.audio_alignment import reference_attacks
+    voice=Track(5,'Vocals',[Note(0,240,60,open=True,string=0,fret=0),Note(480,240,64)])
+    song=Song('Voice selection',tracks=[Track(1,'Guitar',[Note(960,240,48)])],vocal_tracks=[voice],end_tick=1920)
+    result=export_song('fixture.gp',tmp_path/'voice.sng',song=song,silent=True,lead_in_seconds=padding,
+                       track_id=5 if vocal_as_main else 1,rhythm_track_id=None if vocal_as_main else 5,merge_mode='layer')
+    chart=(result.chart_folder/'notes.chart').read_text()
+    first=round(padding*960)
+    assert f'{first} = N' in chart and f'{first+480} = N' in chart
+    assert f'{first} = N 7' not in chart
+    assert reference_attacks(song,[5])==[(0.0,(0,)),(.5,(4,))]
+    assert voice.notes[0].open and voice.role=='instrument'
+
+
+
+def test_preferred_vocal_id_zero_can_merge_an_instrument(tmp_path):
+    song=Song('Zero voice',tracks=[Track(1,'Guitar',[Note(480,240,48)])],
+              vocal_tracks=[Track(0,'Voice',[Note(0,240,60)])],preferred_track_id=0,end_tick=1920)
+    result=export_song('fixture.gp',tmp_path/'zero.sng',song=song,silent=True,
+                       rhythm_track_id=1,merge_mode='layer',lead_in_seconds=0)
+    chart=(result.chart_folder/'notes.chart').read_text()
+    assert '0 = N' in chart and '480 = N' in chart

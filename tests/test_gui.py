@@ -293,6 +293,39 @@ def test_vocal_only_desktop_selects_vocal_charting(tmp_path):
         song=Song('Vocals',vocal_tracks=[Track(5,'Voice',[Note(0,480,64)],role='vocal')],end_tick=1920)
         app.set_song(song)
         assert app.chart_vocals.get() and app.vocal_choices.current()==0
-        assert app.playable[0].id==0
+        assert app.playable[0].id==5
+    finally:
+        app.executor.shutdown(wait=True);root.destroy()
+
+
+
+def test_vocals_are_selectable_in_main_and_rhythm_part_lists(tmp_path):
+    root=tk.Tk();root.withdraw();app=App(root,preferences_path=tmp_path/'prefs.json')
+    try:
+        song=Song('All parts',tracks=[Track(1,'Lead Guitar',[Note(0,240,60)]),Track(2,'Rhythm Guitar',[Note(0,240,48)])],
+                  vocal_tracks=[Track(5,'Vocals',[Note(480,240,64)]),Track(6,'Backing Voice',[Note(960,240,67)])],end_tick=1920)
+        app.set_song(song)
+        assert [t.id for t in app.playable]==[1,2,5,6]
+        assert app.tracks['values']==app.rhythm['values']
+        assert 'Vocals [vocal melody]' in app.rhythm['values'][2]
+        app.rhythm.current(2);assert app.playable[app.rhythm.current()].id==5
+        app.tracks.current(3);app.tracks.event_generate('<<ComboboxSelected>>');root.update()
+        assert app.vocal_choices.current()==1
+        app.tracks.current(2);app.tracks.event_generate('<<ComboboxSelected>>');root.update()
+        assert app.playable[app.tracks.current()].role=='vocal' and app.vocal_choices.current()==0
+        assert song.vocal_tracks[0].role=='instrument'
+        app.source=tmp_path/'fixture.gp';app.silent.set(True);app.overwrite.set(True)
+        app.auto_metadata.set(False);app.auto_lyrics.set(False)
+        def pump(predicate):
+            deadline=time.monotonic()+10
+            while not predicate() and time.monotonic()<deadline:root.update();time.sleep(.01)
+            assert predicate()
+        app.output.set(str(tmp_path/'main-voice.sng'));app.export()
+        pump(lambda:'Created ' in app.status.get('1.0','end'))
+        assert '3360 = N' in (tmp_path/'main-voice'/'notes.chart').read_text()
+        app.tracks.current(0);app.rhythm.current(2);app.merge.set(True);app.merge_mode.set('Layer both parts')
+        app.output.set(str(tmp_path/'second-voice.sng'));app.export()
+        pump(lambda:'second-voice.sng' in app.status.get('1.0','end') and 'Created ' in app.status.get('1.0','end'))
+        assert '3360 = N' in (tmp_path/'second-voice'/'notes.chart').read_text()
     finally:
         app.executor.shutdown(wait=True);root.destroy()
