@@ -60,10 +60,13 @@ def song_id_from_url(value: str) -> int:
     return int(candidate)
 
 
-def get_json(url: str):
+def get_json(url: str, headers: dict[str, str] | None = None):
     try:
-        request = Request(url, headers={"User-Agent": "CHTabber/0.2 (local personal charting tool)",
-                                        "Accept": "application/json", "Accept-Encoding": "identity"})
+        request_headers = {"User-Agent": "CHTabber/0.2 (local personal charting tool)",
+                           "Accept": "application/json", "Accept-Encoding": "identity"}
+        if headers:
+            request_headers.update(headers)
+        request = Request(url, headers=request_headers)
         with urlopen(request, timeout=25) as response:
             data = response.read(16 * 1024 * 1024 + 1)
         if data.startswith(b"\x1f\x8b"):
@@ -76,6 +79,18 @@ def get_json(url: str):
         raise ValueError(f"Songsterr returned HTTP {exc.code}. Try again later or import a local .gp/.gp5 file.") from exc
     except (URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Could not read Songsterr data: {exc}. You can import a local Guitar Pro file instead.") from exc
+
+
+def _data_token(meta: dict) -> str | None:
+    token = meta.get("dataToken")
+    if isinstance(token, str) and token.strip():
+        return token.strip()
+    image = meta.get("image")
+    if isinstance(image, str) and image.startswith("ta."):
+        parts = image.split(".")
+        if len(parts) >= 4 and all(parts[:4]):
+            return ".".join(parts[:4])
+    return None
 
 
 def fetch_info(link: str) -> SongsterrInfo:
@@ -101,8 +116,12 @@ def fetch_info(link: str) -> SongsterrInfo:
     if part is not None and str(part).isdigit():
         info.preferred_track_id = int(part) + 1
     try:
-        entries = get_json(f"{BASE}/api/video-points/{song_id}/{info.revision_id}/list")
-        if not isinstance(entries, list):
+        token = _data_token(data)
+        video_points_url = f"{BASE}/api/video-points/{song_id}/{info.revision_id}/list"
+        entries = get_json(video_points_url, headers={"X-Sr-Token": token}) if token else get_json(video_points_url)
+        if entries is None and not data.get("videos"):
+            entries = []
+        elif not isinstance(entries, list):
             raise ValueError("Unexpected video sync response.")
     except ValueError as exc:
         entries = []

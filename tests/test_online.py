@@ -433,3 +433,40 @@ def test_preferred_vocal_id_zero_can_merge_an_instrument(tmp_path):
                        rhythm_track_id=1,merge_mode='layer',lead_in_seconds=0)
     chart=(result.chart_folder/'notes.chart').read_text()
     assert '0 = N' in chart and '480 = N' in chart
+
+
+@pytest.mark.parametrize('meta_extra,expected_token', [
+    ({'dataToken': 'ta.abc.n0000000000.sig123'}, 'ta.abc.n0000000000.sig123'),
+    ({'image': 'ta.abc.n0000000000.sig123.v5-0-8-hash'}, 'ta.abc.n0000000000.sig123'),
+])
+def test_video_points_request_sends_songsterr_data_token(monkeypatch, meta_extra, expected_token):
+    meta = {'songId': 42, 'revisionId': 100, 'title': 'Song', 'artist': 'Artist',
+            'videos': [{'videoId': 'abcdefghijk', 'status': 'done'}], **meta_extra}
+    seen_headers = []
+
+    def client(url, headers=None):
+        if 'video-points' in url:
+            seen_headers.append(headers)
+            return [{'videoId': 'abcdefghijk', 'status': 'done', 'points': [0.5, 2.5, 4.5]}]
+        return meta
+
+    monkeypatch.setattr('chtabber.songsterr.get_json', client)
+    info = fetch_info('42')
+    assert seen_headers == [{'X-Sr-Token': expected_token}]
+    assert not info.warnings
+    assert len(info.videos) == 1 and info.videos[0].points == [0.5, 2.5, 4.5]
+
+
+def test_video_points_null_response_handles_empty_vs_listed_videos(monkeypatch):
+    def run(videos):
+        meta = {'songId': 42, 'revisionId': 100, 'title': 'Song', 'artist': 'Artist',
+                'dataToken': 'ta.abc.n0000000000.sig123', 'videos': videos}
+        monkeypatch.setattr('chtabber.songsterr.get_json',
+                            lambda url, headers=None: None if 'video-points' in url else meta)
+        return fetch_info('42')
+
+    no_videos = run([])
+    assert not no_videos.warnings and not no_videos.videos
+    with_videos = run([{'videoId': 'abcdefghijk', 'status': 'done'}])
+    assert any('Unexpected video sync response' in w for w in with_videos.warnings)
+    assert len(with_videos.videos) == 1 and not with_videos.videos[0].points

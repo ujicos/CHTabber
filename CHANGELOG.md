@@ -2,6 +2,14 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.14.3
+
+Commit message: `fix(sync): send Songsterr data token for video sync points`
+
+- Send the `X-Sr-Token` header from Songsterr metadata (`dataToken`, with fallback to the `ta.*` prefix of `image`) when requesting `/api/video-points/{song_id}/{revision_id}/list`, preventing the `Unexpected video sync response.` error when Songsterr returns `null` to requests without the token.
+- Treat a `null` video-points response as empty only when Songsterr metadata lists no videos, while keeping the warning when listed videos still fail to return sync data.
+- Validation: 227 non-GUI tests passed (`pytest --ignore=tests/test_gui.py -q`), including new regression tests for `dataToken` / `image` token extraction and `null` response handling. Live verification on Songsterr song `3442234` (Integrity - Die With Your Boots On) restored all 174 per-measure sync points for both listed recordings with zero warnings.
+
 ## 0.14.2
 
 Commit message: `fix(parts): make vocal melodies selectable as lead and rhythm`
