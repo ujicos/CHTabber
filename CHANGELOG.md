@@ -2,6 +2,15 @@
 
 Each update includes a descriptive Git commit message and its user-facing changes here.
 
+## 0.15.0
+
+Commit message: `feat(bass): export five-fret bass charts automatically when a bass track exists`
+
+- Automatically detect bass tracks by GM instrument program (`32..39`) or track name (excluding the selected guitar/rhythm parts) and export `[ExpertDoubleBass]` along with Easy/Medium/Hard reductions and `diff_bass` in `song.ini`.
+- Reuse open-string interpretation so lowest-string open bass notes remain purple open bars (`lane 7`), apply matching start padding and dense beat grid alignment, and omit guitar solo markers from bass sections.
+- Add CLI flags `--no-bass` (opt-out) and `--bass-track <ID>` (manual selection), plus an **Include bass chart** checkbox and **Bass part** selector in the desktop GUI.
+- Validation: 229 non-GUI tests passed (`pytest --ignore=tests/test_gui.py -q`), including new tests for GM bass auto-detection, lowest-string open notes with lead-in padding, opt-out, and explicit track selection. Live exports verified in Clone Hero on Songsterr tabs `s3442234` (971 bass gems, 107 open notes), `s1599196` (402 bass gems), and `s3665730` (638 bass gems).
+
 ## 0.14.2
 
 Commit message: `fix(parts): make vocal melodies selectable as lead and rhythm`

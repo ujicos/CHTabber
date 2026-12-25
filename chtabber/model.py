@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field, replace
+import re
 
 RESOLUTION = 480
 
@@ -29,6 +30,15 @@ class Track:
     percussion: bool = False
     role: str = "instrument"
     instrument: int | None = None
+
+
+def is_bass_track(track: Track) -> bool:
+    """Identify bass guitar/synth-bass parts by GM instrument program or name."""
+    if track.percussion or track.role == "vocal":
+        return False
+    if track.instrument is not None and 32 <= track.instrument <= 39:
+        return True
+    return bool(re.search(r"\bbass\b", track.name or "", re.IGNORECASE))
 
 
 def playable_tracks(song):

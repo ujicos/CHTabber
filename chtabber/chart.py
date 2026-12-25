@@ -410,7 +410,9 @@ def map_notes(track: Track, max_chord: int = 3, sustain_beats: float = 0.5, sust
 
 def render_chart(song: Song, notes, title: str, artist: str, audio_name: str,
                  source_track: Track | None = None, hopo_mode: str = "source", author: str | None = None,
-                 lower_difficulties=None, tab_author: str | None = None) -> str:
+                 lower_difficulties=None, tab_author: str | None = None,
+                 bass_notes=None, bass_source_track: Track | None = None,
+                 bass_lower_difficulties=None) -> str:
     if hopo_mode not in {"guitar", "source", "auto", "strum"}:
         raise ValueError("HOPO mode must be guitar, source, auto, or strum.")
     lines = ['[Song]', '{', f'  Name = "{quoted(title)}"', f'  Artist = "{quoted(artist)}"',
@@ -444,7 +446,8 @@ def render_chart(song: Song, notes, title: str, artist: str, audio_name: str,
             events.append((max(item.tick + 1, finish), 0, "phrase_end"))
     lines.extend(f'  {tick} = E "{event}"' for tick, _, event in sorted(events))
     lyric_end = max((item.end_tick or item.tick for item in song.lyrics), default=0)
-    end = max(song.end_tick, lyric_end, max(tick + duration for tick, _, duration in notes)) + RESOLUTION * 4
+    bass_end = max((tick + duration for tick, _, duration in (bass_notes or ())), default=0)
+    end = max(song.end_tick, lyric_end, bass_end, max(tick + duration for tick, _, duration in notes)) + RESOLUTION * 4
     lines.extend([f'  {end} = E "end"', '}'])
     lines.extend(_render_guitar(song, notes, "Expert", source_track, hopo_mode))
     for name in ("Easy", "Medium", "Hard"):
@@ -455,6 +458,16 @@ def render_chart(song: Song, notes, title: str, artist: str, audio_name: str,
             reduced_source = _reduced_techniques(source_track, notes, part) if name == "Hard" and hopo_mode in {"source", "guitar"} else None
             mode = ("source" if reduced_source else "auto") if name == "Hard" and hopo_mode != "strum" else "strum"
             lines.extend(_render_guitar(song, part, name, reduced_source, mode))
+    if bass_notes:
+        lines.extend(_render_guitar(song, bass_notes, "Expert", bass_source_track, hopo_mode,
+                                    section_suffix="DoubleBass", include_solos=False))
+        for name in ("Easy", "Medium", "Hard"):
+            if bass_lower_difficulties and bass_lower_difficulties.get(name):
+                part = bass_lower_difficulties[name]
+                reduced_source = _reduced_techniques(bass_source_track, bass_notes, part) if name == "Hard" and hopo_mode in {"source", "guitar"} else None
+                mode = ("source" if reduced_source else "auto") if name == "Hard" and hopo_mode != "strum" else "strum"
+                lines.extend(_render_guitar(song, part, name, reduced_source, mode,
+                                            section_suffix="DoubleBass", include_solos=False))
     return "\n".join(lines)
 
 
@@ -480,8 +493,8 @@ def _reduced_techniques(source_track, expert, reduced):
     return Track(source_track.id, source_track.name, notes)
 
 
-def _render_guitar(song, notes, difficulty, source_track, hopo_mode):
-    lines = [f'[{difficulty}Single]', '{']
+def _render_guitar(song, notes, difficulty, source_track, hopo_mode, section_suffix="Single", include_solos=True):
+    lines = [f'[{difficulty}{section_suffix}]', '{']
     source = defaultdict(list)
     if source_track:
         for note in source_track.notes:
@@ -491,9 +504,10 @@ def _render_guitar(song, notes, difficulty, source_track, hopo_mode):
         chords[tick].append((lane, duration))
     previous_tick, previous_lanes = None, ()
     solo_events = defaultdict(list)
-    for start, finish in song.solos:
-        solo_events[start].append("solo")
-        solo_events[max(start, finish - 1)].append("soloend")
+    if include_solos:
+        for start, finish in song.solos:
+            solo_events[start].append("solo")
+            solo_events[max(start, finish - 1)].append("soloend")
     for tick in sorted(set(chords) | set(solo_events)):
         for event in solo_events[tick]:
             lines.append(f"  {tick} = E {event}")
