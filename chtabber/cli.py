@@ -30,6 +30,8 @@ def main(argv=None):
     export.add_argument('--no-auto-align', action='store_true', help='Disable automatic recording-offset and tempo-map checks')
     export.add_argument("--merge-rhythm", type=int, help="Rhythm track ID to combine with the selected lead part")
     export.add_argument("--merge-mode", choices=("blend", "gaps", "layer"), default="blend", help="Follow a musical part per phrase (default), fill only lead gaps, or explicitly layer every part")
+    export.add_argument("--bass-track", type=int, help="Bass track ID for [ExpertDoubleBass]; auto-detected when a bass track exists")
+    export.add_argument("--no-bass", action="store_true", help="Skip automatic bass chart export")
     export.add_argument("--lead-in-seconds", type=float, default=3.0, help="Shift chart and audio together to allow preparation (default: 3; 0 disables)")
     export.add_argument("--title")
     export.add_argument("--artist")
@@ -132,6 +134,7 @@ def main(argv=None):
                                  video_url=args.music_video or '',video_file=args.music_video_file,video_offset_ms=args.video_offset_ms,
                                  generate_difficulties=not args.expert_only, difficulty_rating=args.difficulty_rating,
                                  rhythm_track_id=args.merge_rhythm,
+                                 include_bass=not args.no_bass, bass_track_id=args.bass_track,
                                  auto_metadata=not args.no_metadata, album=args.album, year=args.year, genre=args.genre,
                                  cover_art=args.cover_art, sustain_gap_beats=args.sustain_gap_beats, chart_offset_ms=args.chart_offset_ms,
                                  hopo_mode=args.hopo_mode,

@@ -73,6 +73,7 @@ class App:
         self.video_offset = tk.StringVar(value='0')
         self.merge = tk.BooleanVar(value=False)
         self.merge_mode = tk.StringVar(value="Follow musical part")
+        self.include_bass = tk.BooleanVar(value=True)
         self.use_sync = tk.BooleanVar(value=True)
         self.auto_align = tk.BooleanVar(value=True)
         self.auto_metadata = tk.BooleanVar(value=True)
@@ -243,11 +244,18 @@ class App:
         merge_style = ttk.Combobox(song_page, textvariable=self.merge_mode, values=("Follow musical part", "Fill lead gaps", "Layer both parts"), state="readonly")
         merge_style.grid(row=6, column=1, columnspan=2, sticky="ew")
         self.controls.append((merge_style, "readonly"))
-        self.field(song_page, 7, "Song title", self.title)
-        self.field(song_page, 8, "Artist", self.artist)
+        bass_toggle = ttk.Checkbutton(song_page, text="Include bass chart", variable=self.include_bass)
+        bass_toggle.grid(row=7, column=1, columnspan=2, sticky="w", pady=8)
+        self.controls.append((bass_toggle, "normal"))
+        ttk.Label(song_page, text="Bass part").grid(row=8, column=0, sticky="w", pady=8)
+        self.bass = ttk.Combobox(song_page, state="readonly")
+        self.bass.grid(row=8, column=1, columnspan=2, sticky="ew")
+        self.controls.append((self.bass, "readonly"))
+        self.field(song_page, 9, "Song title", self.title)
+        self.field(song_page, 10, "Artist", self.artist)
         ttk.Label(song_page, text="Import a Songsterr tab directly, or browse to your own Guitar Pro/MIDI file.\n"
                   "Use info for local file keeps your notes and fills artist, title, and recording choices.",
-                  wraplength=700).grid(row=9, column=0, columnspan=3, sticky="w", pady=12)
+                  wraplength=700).grid(row=11, column=0, columnspan=3, sticky="w", pady=12)
         ttk.Label(audio_page, text="Recording").grid(row=0, column=0, sticky="w", pady=8)
         self.recordings = ttk.Combobox(audio_page, state="readonly")
         self.recordings.grid(row=0, column=1, sticky="ew")
@@ -514,6 +522,7 @@ class App:
         labels = [f"{t.id}. {t.name}{' [vocal melody]' if t.role=='vocal' else ''} — {len(t.notes)} notes" for t in self.playable]
         self.tracks["values"] = labels
         self.rhythm["values"] = labels
+        self.bass["values"] = labels
         preferred = next((i for i, t in enumerate(self.playable) if t.id == song.preferred_track_id), None)
         if preferred is None:
             preferred = next((i for i, t in enumerate(self.playable) if t.role!='vocal' and "lead" in t.name.lower()), None)
@@ -526,9 +535,17 @@ class App:
                          next((i for i in range(len(self.playable)) if i != preferred), preferred))
         self.rhythm.current(secondary)
         from .merge import uncovered_guitar_sections
+        from .model import is_bass_track
         backing=self.playable[secondary]
         self.merge.set(secondary!=preferred and bool(re.search(r'rhythm|guitar',backing.name,re.I))
                        and bool(uncovered_guitar_sections(song,self.playable[preferred],backing)))
+        bass_index = next((i for i, t in enumerate(self.playable) if i != preferred and is_bass_track(t)), None)
+        if bass_index is not None:
+            self.bass.current(bass_index)
+            self.include_bass.set(True)
+        else:
+            self.bass.set("")
+            self.include_bass.set(False)
         self.title.set(song.title)
         self.artist.set(song.artist)
 
@@ -716,12 +733,16 @@ class App:
                 rhythm_id = self.playable[self.rhythm.current()].id
                 if rhythm_id == self.playable[self.tracks.current()].id:
                     raise ValueError("Choose different lead and rhythm parts.")
+            bass_id = None
+            if self.include_bass.get() and self.bass.current() >= 0:
+                bass_id = self.playable[self.bass.current()].id
             kwargs = dict(track_id=self.playable[self.tracks.current()].id,
                           audio=None if self.silent.get() else self.audio.get().strip(),
                           silent=self.silent.get(), title=self.title.get(), artist=self.artist.get(), author=self.author.get(),
                           tab_author=self.tab_author.get().strip() or None,
                           max_chord=int(self.chord.get()), sustain_beats=float(self.sustain.get()), song=self.song,
-                          rhythm_track_id=rhythm_id, info=self.info, youtube_url=self.youtube.get().strip(),
+                          rhythm_track_id=rhythm_id, include_bass=self.include_bass.get(), bass_track_id=bass_id,
+                          info=self.info, youtube_url=self.youtube.get().strip(),
                           use_sync=self.use_sync.get(), auto_align=self.auto_align.get(), progress=self.progress.put)
             kwargs['sng_directory'] = self.sng_directory.get().strip() or None
             kwargs.update(bundle_video=self.bundle_video.get(),video_url=self.music_video_url.get().strip(),

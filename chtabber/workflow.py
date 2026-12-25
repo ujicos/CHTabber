@@ -69,7 +69,7 @@ def export_song(source, output, *, song, info: SongsterrInfo | None = None,
         from .model import Track
         playable = [Track(0, 'Instrumental fallback (empty)')]+playable
     ids = {track.id for track in playable}
-    for key in ("track_id", "rhythm_track_id"):
+    for key in ("track_id", "rhythm_track_id", "bass_track_id"):
         if kwargs.get(key) is not None and kwargs[key] not in ids:
             raise ValueError(f"Track {kwargs[key]} is empty, percussion, or does not exist.")
     if kwargs.get("rhythm_track_id") is not None:

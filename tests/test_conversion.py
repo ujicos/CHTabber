@@ -311,3 +311,41 @@ def test_backing_duration_is_preserved_when_the_score_finishes_earlier(tmp_path,
     result=convert('fixture.gp',tmp_path/'long.sng',song=song,audio=audio,lead_in_seconds=3,chart_offset_ms=delay)
     assert int(result.metadata['song_length'])==15000
     assert (result.chart_folder/'song.ogg').is_file()
+
+
+def test_bass_auto_detected_with_open_notes_and_opt_out(tmp_path):
+    guitar = Track(1, "Lead Guitar", [Note(0, 480, 64), Note(480, 480, 67)], instrument=30)
+    # Unnamed bass track identified by GM program 33 (Electric Bass finger),
+    # with an open lowest string (E1 = MIDI 28) and a fretted note.
+    bass = Track(2, "Part 2", [
+        Note(0, 480, 28, open=True, string=3, fret=0),
+        Note(480, 480, 33, open=False, string=3, fret=5),
+    ], instrument=33)
+    song = Song("Bass Test", "Artist", tracks=[guitar, bass], end_tick=1920)
+    result = convert("fixture.gp", tmp_path / "with-bass.sng", song=song, silent=True, lead_in_seconds=1.0)
+    chart = (result.chart_folder / "notes.chart").read_text(encoding="utf-8")
+    assert "[ExpertSingle]" in chart
+    assert "[ExpertDoubleBass]" in chart
+    assert "[HardDoubleBass]" in chart
+    assert "diff_bass" in result.metadata
+    # 1.0s lead-in at 120 BPM = 960 ticks; lowest-string open note stays purple (lane 7).
+    bass_section = chart.split("[ExpertDoubleBass]")[1].split("}")[0]
+    assert "960 = N 7" in bass_section
+    assert "1440 = N " in bass_section
+
+    no_bass = convert("fixture.gp", tmp_path / "no-bass.sng", song=song, silent=True,
+                      lead_in_seconds=0, include_bass=False)
+    no_bass_chart = (no_bass.chart_folder / "notes.chart").read_text(encoding="utf-8")
+    assert "[ExpertDoubleBass]" not in no_bass_chart
+    assert "diff_bass" not in no_bass.metadata
+
+
+def test_bass_explicit_track_selection(tmp_path):
+    guitar = Track(1, "Guitar", [Note(0, 480, 60)], instrument=29)
+    synth = Track(2, "Low Synth", [Note(0, 480, 36), Note(480, 480, 38)], instrument=81)
+    song = Song("Explicit Bass", "Artist", tracks=[guitar, synth], end_tick=1920)
+    result = convert("fixture.gp", tmp_path / "explicit.sng", song=song, silent=True,
+                     lead_in_seconds=0, bass_track_id=2)
+    chart = (result.chart_folder / "notes.chart").read_text(encoding="utf-8")
+    assert "[ExpertDoubleBass]" in chart
+    assert "diff_bass" in result.metadata

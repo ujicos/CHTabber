@@ -9,7 +9,7 @@ import wave
 
 from .chart import author_credit, map_notes, render_chart, text_value
 from .importers import load_song
-from .model import Song, playable_tracks
+from .model import RESOLUTION, Song, is_bass_track, playable_tracks
 from .merge import merge_lead_rhythm,uncovered_guitar_sections
 from .sng import write_sng
 from .metadata import prepare_art
@@ -70,7 +70,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             chart_profile: str = 'auto', chart_vocals: bool = False, vocal_track_id: int | None = None,
             trim_silence: bool = False, tab_author: str | None = None, dense_beat_lines: bool = False,
             music_video: Path | str | None = None, video_offset_ms: int = 0, video_source_url: str = '',
-            octave_doubles: bool = False, score_lyrics_follow_offset: bool = False, progress=None) -> ConversionResult:
+            octave_doubles: bool = False, score_lyrics_follow_offset: bool = False,
+            include_bass: bool = True, bass_track_id: int | None = None, progress=None) -> ConversionResult:
     input_path, output = Path(input_path), Path(output)
     output = output_path(output, auto_version=auto_version, overwrite=overwrite)
     folder = output.with_suffix("")
@@ -148,6 +149,16 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if chart_vocals:
         track, vocal_count, phrases, vocal_name = vocal_to_guitar(song, track, vocal_track_id=vocal_track_id)
         vocal_message = f'Chart vocals to guitar: {vocal_name}, {vocal_count} melody notes across {phrases} phrases. Short breathing pauses stay empty; longer gaps use the selected lead.'
+    bass_track = None
+    if include_bass:
+        if bass_track_id is not None:
+            bass_track = next((t for t in candidates if t.id == bass_track_id), None)
+            if bass_track is None:
+                raise ValueError(f"Bass track {bass_track_id} is empty, percussion, or does not exist.")
+        else:
+            bass_track = next((t for t in candidates if is_bass_track(t) and t.id not in {track.id, rhythm_track_id}), None)
+        if bass_track is not None:
+            bass_track = interpret_track(bass_track, profile)
     tail_message = None
     raw_tail = None
     tail_inspected = False
@@ -163,9 +174,15 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
                                  infer_sections=auto_sections, technique_ranges=technique_ranges,
                                  chart_offset_ms=chart_offset_ms, profile=profile)
     song, track, padding_seconds = shift_chart(song, track, lead_in_seconds)
+    padding_ticks = round(padding_seconds * RESOLUTION * 2)
+    if bass_track is not None and padding_ticks:
+        bass_track = replace(bass_track, notes=[replace(n, tick=n.tick + padding_ticks) for n in bass_track.notes])
     notes = map_notes(track, max_chord, sustain_beats, sustain_gap_beats, song.measure_ticks[::2] or None)
     if not notes:
         raise ValueError("The selected track has no convertible notes.")
+    bass_notes = map_notes(bass_track, max_chord, sustain_beats, sustain_gap_beats, song.measure_ticks[::2] or None) if bass_track is not None else []
+    bass_lower = generate_lower_difficulties(song, bass_notes, sustain_gap_beats) if bass_notes and generate_difficulties else {}
+    bass_tier = estimate_rating(song, bass_notes).tier if bass_notes else None
     warnings = list(song.warnings)
     if uncovered_message:
         warnings.append(uncovered_message)
@@ -194,6 +211,11 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     if lower:
         warnings.append("Generated approximate Easy/Medium/Hard reductions; Expert is unchanged. Fret gems: "
                         + ", ".join(f"{name} {counts[name]}" for name in ("Easy", "Medium", "Hard", "Expert")) + ". Review reduced charts before sharing.")
+    if bass_notes and bass_track is not None:
+        bass_counts = {"Expert": len(bass_notes), **{name: len(part) for name, part in bass_lower.items()}}
+        detail = (", ".join(f"{name} {bass_counts[name]}" for name in ("Easy", "Medium", "Hard", "Expert"))
+                  if bass_lower else f"Expert {len(bass_notes)}")
+        warnings.append(f"Bass chart ({bass_track.name}): intensity {bass_tier}/6; fret gems: {detail}.")
     if song.lyrics:
         warnings.append(f"Embedded {len(song.lyrics)} timed lyric events for Clone Hero; start padding and lyric offset are applied.")
     elif lyrics_enabled:
@@ -217,6 +239,7 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             raise ValueError("Audio and output must be different files.")
         if trim_silence:
             protected_tick = max(max(tick + length for tick, _, length in notes),
+                                 max((tick + length for tick, _, length in bass_notes), default=0),
                                  max((item.end_tick or item.tick for item in song.lyrics), default=0))
             protected_end = song.seconds_at(protected_tick + 4 * 480) - padding_seconds + max(0, chart_offset_ms / 1000)
             try:
@@ -249,8 +272,10 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     year = text_value(year or "")
     if year and (not re.fullmatch(r"\d{4}", year) or not 1000 <= int(year) <= 9999):
         raise ValueError("Release year must contain four digits, or be blank.")
-    last_tick = max(n.tick + n.duration for n in track.notes)
-    end_tick = max(t + length for t, _, length in notes) + 4 * 480
+    last_tick = max(max(n.tick + n.duration for n in track.notes),
+                    max((n.tick + n.duration for n in bass_track.notes), default=0) if bass_track else 0)
+    end_tick = max(max(t + length for t, _, length in notes),
+                   max((t + length for t, _, length in bass_notes), default=0)) + 4 * 480
     lyric_end = max((item.end_tick or item.tick for item in song.lyrics), default=0)
     seconds = max(0, song.seconds_at(max(last_tick, end_tick, lyric_end, song.end_tick + 4 * 480)) + 2 + chart_offset_ms / 1000)
     if trim_end is not None:
@@ -269,6 +294,8 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
     metadata = {"name": title, "artist": artist, "charter": author_credit(author, tab_author), "diff_guitar": str(tier),
                 "song_length": str(round(seconds * 1000)),
                 "preview_start_time": str(round(padding_seconds * 1000)), "delay": str(chart_offset_ms)}
+    if bass_tier is not None:
+        metadata["diff_bass"] = str(bass_tier)
     if tab_author:
         metadata['tab_author'] = text_value(tab_author)
         metadata['tab_author_role'] = song.source_info.get('tab_author_role', 'provided credit')
@@ -282,7 +309,9 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
                     'chart_offset_ms': chart_offset_ms, 'sustain_beats': sustain_beats, 'sustain_gap_beats': sustain_gap_beats,
                     'max_chord': max_chord, 'technique_ranges': technique_ranges, 'chart_vocals': chart_vocals,
                     'vocal_track_id': vocal_track_id, 'trim_silence': trim_silence,
-                    'generate_difficulties': generate_difficulties, 'difficulty_rating': tier}}
+                    'generate_difficulties': generate_difficulties, 'difficulty_rating': tier,
+                    'include_bass': bool(bass_notes), 'bass_track_id': bass_track.id if bass_notes and bass_track else None,
+                    'bass_difficulty_rating': bass_tier}}
     if song.lyrics:
         metadata["lyrics"] = "True"
     if music_video:
@@ -296,11 +325,13 @@ def convert(input_path: Path | str, output: Path | str, *, track_id: int | None 
             metadata[key] = text_value(value)
     output.parent.mkdir(parents=True, exist_ok=True)
     chart = render_chart(song, notes, title, artist, audio_name, source_track=track, hopo_mode=hopo_mode, author=author,
-                         lower_difficulties=lower, tab_author=tab_author)
+                         lower_difficulties=lower, tab_author=tab_author,
+                         bass_notes=bass_notes or None, bass_source_track=bass_track if bass_notes else None,
+                         bass_lower_difficulties=bass_lower or None)
     provenance['conversion']['dense_beat_lines'] = dense_beat_lines
     provenance['conversion']['octave_doubles'] = octave_doubles
     if dense_beat_lines:
-        chart, grid = dense_beat_grid(chart,song,notes)
+        chart, grid = dense_beat_grid(chart, song, notes + bass_notes)
         provenance['conversion']['beat_grid'] = grid
         metadata['chtabber_grid_subdivisions'] = str(grid['subdivisions_per_quarter'])
         metadata['chtabber_grid_tempo_multiplier'] = str(grid['tempo_multiplier'])
